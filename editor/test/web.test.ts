@@ -1,8 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { coverageOf, inPolygon, labelPoint, selfIntersects, toFloor } from '../shared/geometry';
+import { coverageOf, inPolygon, labelPoint, rotate, selfIntersects, toFloor } from '../shared/geometry';
 import { emptyFloor, parsePlan, type Floor, type Plan, type Room } from '../shared/plan';
 import type { SensorInfo, ServerMessage } from '../shared/protocol';
 import { setHass } from '../web/src/api';
+import { canSee, fitSensor, snapToDoor, type Spot } from '../web/src/calibrate';
 import { changesBetween } from '../web/src/changes';
 import { placeSensor } from '../web/src/create';
 import { connectLive, lengthMm, liveStore, settingsToFix, targetsNow, targetsOf, type LiveState } from '../web/src/liveStore';
@@ -378,4 +379,75 @@ test('on a wall shared by two rooms, the side you click on counts', () => {
   expect(ops.mountSensor([a, b], { x: 3900, y: 1500 }, 400)?.rotation).toBeCloseTo(90);
   const moved = ops.placeDoor(floor({ rooms: [a, b] }), b.doors[0], { x: 3900, y: 1000 }, 500)!;
   expect(moved.rooms.map((r) => r.doors.map((d) => d.id))).toEqual([['d1'], ['d2']]);
+});
+
+describe('calibration', () => {
+  const home = floor({ rooms: [room(), room({ id: 'r2', points: ops.rectangle({ x: 0, y: 3000 }, { x: 4000, y: 5000 }), doors: [] })], furniture: [], zones: [] });
+  /** What a sensor that really hangs at `real` reports, with the mistakes radars make. */
+  const spotsFor = (real: Floor['sensors'][0], places: Array<[number, number]>, noise = 0, random = () => 0.5): Spot[] =>
+    places.map(([x, y]) => {
+      const p = rotate({ x: x - real.x, y: y - real.y }, -real.rotation);
+      const off = (Math.atan2(p.x, p.y) * 180) / Math.PI;
+      const wide = Math.sign(off) * Math.max(0, Math.abs(off) - 30) * 0.3;
+      const q = rotate(p, -wide);
+      return { at: { x, y }, seen: { [real.id]: { x: q.x + (random() - 0.5) * noise, y: q.y + (random() - 0.5) * noise } } };
+    });
+  const real = { id: 's1', x: 1500, y: 0, rotation: 12 };
+  test('finds the direction and the place on the wall', () => {
+    const drawn = { ...real, x: 1350, rotation: 0 };
+    const fit = fitSensor(home, drawn, spotsFor(real, [[1000, 3000], [2500, 2000], [600, 1500], [1600, 2600]]))!;
+    expect(fit.y).toBe(0);
+    expect(Math.abs(fit.x - 1500)).toBeLessThan(150);
+    expect(Math.abs(fit.rotation - 12)).toBeLessThan(3);
+    expect(fit.error).toBeLessThan(150);
+  });
+  test('one spot only turns it', () => {
+    const fit = fitSensor(home, { ...real, rotation: 0 }, spotsFor(real, [[1500, 2500]]))!;
+    expect(fit.x).toBeCloseTo(1500, -2);
+    expect(Math.abs(fit.rotation - 12)).toBeLessThan(1);
+    expect(fitSensor(home, { ...real, id: 'other' }, spotsFor(real, [[1500, 2500]]))).toBeNull();
+  });
+  test('one spot at the edge of its view does not turn it around', () => {
+    const mirrored = [{ at: { x: 3500, y: 1500 }, seen: { s1: { x: -1800, y: 1300 } } }];
+    expect(fitSensor(home, real, mirrored)!.sure).toBe(false);
+    expect(fitSensor(home, { ...real, rotation: 100 }, spotsFor(real, [[1000, 3000], [2500, 2000]]))).toMatchObject({ sure: true, spots: 2 });
+    expect(canSee(home, { ...real, rotation: 0 }, { x: 3500, y: 500 })).toBe(false);
+  });
+  test('a spot that cannot be right is left out', () => {
+    const spots = spotsFor(real, [[1000, 3000], [2500, 2000], [600, 1500], [1600, 2600]]);
+    const fit = fitSensor(home, real, [...spots, { at: { x: 3500, y: 500 }, seen: { s1: { x: 900, y: 3000 } } }])!;
+    expect(fit.spots).toBe(4);
+    expect(Math.abs(fit.rotation - 12)).toBeLessThan(2);
+  });
+  test('is close enough in many simulated rooms', () => {
+    let seed = 1;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const errors = Array.from({ length: 200 }, () => {
+      const hangs = { id: 's1', x: 500 + random() * 3000, y: 0, rotation: random() * 40 - 20 };
+      const drawn = { ...hangs, x: hangs.x + (random() - 0.5) * 300, rotation: hangs.rotation + (random() - 0.5) * 30 };
+      const places: Array<[number, number]> = [];
+      while (places.length < 4) {
+        const p = { x: 300 + random() * 3400, y: 600 + random() * 2300 };
+        if (Math.abs((Math.atan2(-(p.x - hangs.x), p.y) * 180) / Math.PI - hangs.rotation) < 55) places.push([p.x, p.y]);
+      }
+      const fit = fitSensor(home, drawn, spotsFor(hangs, places, 200, random))!;
+      return { place: Math.abs(fit.x - hangs.x), turn: Math.abs(fit.rotation - hangs.rotation) };
+    });
+    const nine = (list: number[]) => list.toSorted((a, b) => a - b)[180];
+    expect(nine(errors.map((e) => e.place))).toBeLessThan(200);
+    expect(nine(errors.map((e) => e.turn))).toBeLessThan(6);
+  });
+  test('only sensors that really see a spot count', () => {
+    const sensor = { id: 's1', x: 1500, y: 3000, rotation: 0 };
+    // Behind it, where it shows people mirrored in the other room.
+    expect(canSee(home, sensor, { x: 1500, y: 1500 })).toBe(false);
+    expect(canSee(home, sensor, { x: 1500, y: 4500 })).toBe(true);
+    const upper = { id: 's2', x: 3000, y: 0, rotation: 0 };
+    expect(canSee(home, upper, { x: 1000, y: 4500 })).toBe(false);
+    // Through the door, and in the doorway itself.
+    expect(canSee(home, upper, { x: 3000, y: 4500 })).toBe(true);
+    expect(canSee(home, upper, { x: 3000, y: 3000 })).toBe(true);
+    expect(snapToDoor(home, { x: 2900, y: 2800 }, 400)).toEqual({ x: 3000, y: 3000 });
+    expect(snapToDoor(home, { x: 2000, y: 1500 }, 400)).toEqual({ x: 2000, y: 1500 });
+  });
 });

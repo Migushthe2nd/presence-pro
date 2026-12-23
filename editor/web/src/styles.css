@@ -68,7 +68,8 @@ input[aria-invalid='true'] { border-color: var(--bad); }
 .with-unit input { padding-right: 32px; font-variant-numeric: tabular-nums; }
 .with-unit small { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .toggle { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; cursor: pointer; }
-.toggle small { display: block; color: var(--soft); }
+.toggle small, .entity small { display: block; color: var(--soft); }
+.entity small.problem { color: var(--bad); }
 .toggle input { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: var(--line); position: relative; cursor: inherit; transition: background 0.15s; }
 .toggle input::after { content: ''; position: absolute; inset: 2px auto 2px 2px; width: 16px; border-radius: 50%; background: var(--surface); transition: transform 0.15s; }
 .toggle input:checked { background: var(--accent); }
@@ -229,6 +230,11 @@ ul.problem { margin: 0; padding-left: 18px; }
 .person-halo { fill: currentColor; opacity: 0.24; }
 .person-dot { fill: currentColor; stroke: #fff; }
 .person.waits .person-dot { fill: var(--surface); stroke: currentColor; }
+.calibration .doorway { fill: none; stroke: var(--accent); }
+.calibration .spot { fill: var(--accent); }
+.calibration .spot-number { fill: var(--surface); font-weight: 700; }
+.calibration .measuring { fill: none; stroke: var(--accent); animation: measuring 0.8s ease-in-out infinite alternate; }
+@keyframes measuring { from { opacity: 0.3; } to { opacity: 1; } }
 .trail { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; opacity: 0.55; }
 .edge-hit { stroke: transparent; fill: none; cursor: move; }
 .handle { cursor: move; }

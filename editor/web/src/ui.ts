@@ -16,7 +16,7 @@ export type Tool =
   | { kind: 'door' }
   | { kind: 'furniture'; typeId: string }
   | { kind: 'sensor'; sensorId: string }
-  | { kind: 'align'; sensorId: string };
+  | { kind: 'calibrate' };
 
 export type Dialog = 'apply' | 'furniture' | 'floors' | 'import' | null;
 

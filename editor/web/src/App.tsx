@@ -11,6 +11,7 @@ import { editPlan, keepMine, loadPlan, loadTheirs, planStore, redo, undo } from 
 import { notify, setMode, setTool, showFloor, stopTool, uiStore, useFloor, type Mode, type Tool } from './ui';
 import { Icon, IconButton, Menu, Toggle, type IconName } from './panels/controls';
 import { ApplyDialog, FloorsDialog, FurnitureDialog, ImportDialog } from './panels/dialogs';
+import { CalibrateHint } from './panels/CalibratePanel';
 import { HistoryBar } from './panels/HistoryBar';
 import { LayoutPanel, useUnplaced } from './panels/LayoutPanel';
 import { LivePanel } from './panels/LivePanel';
@@ -237,13 +238,14 @@ const ToolHint = ({ floor }: { floor: Floor }) => {
   const draft = uiStore.use((s) => s.draft);
   const unplaced = useUnplaced();
   if (tool.kind === 'select') return null;
+  if (tool.kind === 'calibrate') return <CalibrateHint floor={floor} />;
   const thing = tool.kind === 'draw' ? (tool.what === 'room' ? 'room' : zoneTypeLabel(tool.what).toLowerCase()) : '';
   const text = {
     draw: tool.kind === 'draw' && tool.shape === 'box' ? `Drag from corner to corner to draw the ${thing}.` : draft.length < 3 ? `Click each corner of the ${thing}.` : 'Click the first corner, or press Finish.',
     door: 'Click on a wall.',
     furniture: 'Click where it stands.',
     sensor: 'Click where the sensor hangs. On a wall it turns into the room by itself.',
-    align: 'Stand still where the sensor can see you, then click that spot on the plan.',
+    calibrate: '',
   }[tool.kind];
   return (
     <div className="tool-hint">

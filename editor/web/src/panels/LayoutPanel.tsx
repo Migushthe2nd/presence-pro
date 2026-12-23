@@ -9,6 +9,7 @@ import * as ops from '../ops';
 import { editFloor, planStore } from '../planStore';
 import { select, setTool, uiStore, type Selection } from '../ui';
 import { AreaFields, Entities } from './AreaFields';
+import { CalibratePanel, startCalibration } from './CalibratePanel';
 import { Back, NumberField, Section, SelectField, TextField } from './controls';
 import { SensorPanel } from './SensorPanel';
 
@@ -169,6 +170,11 @@ const Overview = ({ floor }: { floor: Floor }) => {
           </p>
         )}
       </Section>
+      {floor.sensors.length > 0 && floor.rooms.length > 0 && (
+        <button type="button" disabled={!live} onClick={startCalibration}>
+          Calibrate the sensors
+        </button>
+      )}
       {floor.rooms.length > 0 && (
         <Section title="Rooms">
           {floor.rooms.map((r) => (
@@ -185,6 +191,8 @@ const Overview = ({ floor }: { floor: Floor }) => {
 
 export const LayoutPanel = ({ floor }: { floor: Floor }) => {
   const selection = uiStore.use((s) => s.selection);
+  const calibrating = uiStore.use((s) => s.tool.kind === 'calibrate');
+  if (calibrating) return <CalibratePanel floor={floor} />;
   const room = selection?.kind === 'room' && floor.rooms.find((r) => r.id === selection.id);
   if (room) return <RoomPanel floor={floor} room={room} />;
   const doorRoom = selection?.kind === 'door' && floor.rooms.find((r) => r.doors.some((d) => d.id === selection.id));

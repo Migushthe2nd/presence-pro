@@ -3,12 +3,12 @@ import { add, bounds, dist, normalizeAngle, rotate, sub } from '../../../shared/
 import { MAX_POINTS, type Floor, type Pt } from '../../../shared/plan';
 import { createDoor, createFurniture, createRoom, createZone, duplicateFurniture, placeSensor } from '../create';
 import { FURNITURE_CATALOG } from '../furniture/catalog';
-import { liveStore, targetsNow } from '../liveStore';
 import * as ops from '../ops';
 import { dragFloor, editFloor, endDrag, redo, startDrag, undo } from '../planStore';
 import { doorPoints, snap, snapLines, type SnapLines } from '../snap';
 import { currentFloor, deselect, notify, select, stopTool, uiStore, useFloor, type Selection, type Tool } from '../ui';
-import { FurnitureLayer, Label, path, People, RoomFills, Sensors, Walls, Zones } from './layers';
+import { standAt } from '../panels/CalibratePanel';
+import { CalibrationMarks, FurnitureLayer, Label, path, People, RoomFills, Sensors, Walls, Zones } from './layers';
 
 interface View {
   x: number;
@@ -366,26 +366,11 @@ export const Canvas = () => {
         return pan(start, (world) => createFurniture(f, active.typeId, furnitureSize(active.typeId), world));
       case 'sensor':
         return pan(start, (world) => placeSensor(f, active.sensorId, world, reach));
-      case 'align':
-        return pan(start, (world) => align(f, active.sensorId, world));
+      case 'calibrate':
+        return pan(start, (world) => void standAt(f, world, WALL_REACH_PX * px));
       default:
         return pan(start, deselect);
     }
-  };
-
-  /** Turn a sensor so that the person it sees ends up where the user says they stand. */
-  const align = (f: Floor, sensorId: string, stand: Pt): void => {
-    const sensor = f.sensors.find((s) => s.id === sensorId);
-    const people = sensor ? targetsNow([sensor], liveStore.get()) : [];
-    if (!sensor || people.length !== 1) {
-      notify(people.length === 0 ? 'The sensor does not see anyone right now. Move a little and click again.' : 'The sensor sees more than one person, so it is unclear which one is you.', true);
-      return;
-    }
-    const direction = (p: Pt) => (Math.atan2(p.y - sensor.y, p.x - sensor.x) * 180) / Math.PI;
-    const rotation = Math.round(normalizeAngle(sensor.rotation + direction(stand) - direction(people[0].at)) * 10) / 10;
-    editFloor(f.id, (now) => ops.updateSensor(now, sensorId, { rotation }));
-    select('sensor', sensorId);
-    notify(`Turned the sensor to ${rotation}°. Walk around to check it.`);
   };
 
   const pinch = (): Gesture => {
@@ -591,6 +576,7 @@ export const Canvas = () => {
         {idle && mode === 'layout' && selection?.kind === 'furniture' && <FurnitureHandles floor={floor} id={selection.id} px={px} />}
         {idle && mode === 'layout' && selection?.kind === 'sensor' && <SensorHandle floor={floor} id={selection.id} px={px} />}
         <People floor={floor} px={px} />
+        {tool.kind === 'calibrate' && <CalibrationMarks floor={floor} px={px} />}
         <Draft tool={tool} draft={draft} hover={hover} box={box} floor={floor} px={px} />
         {guides.x !== null && <path d={`M${guides.x} ${-view.y * px}v${size.height * px}`} className="guide" strokeWidth={px} />}
         {guides.y !== null && <path d={`M${-view.x * px} ${guides.y}h${size.width * px}`} className="guide" strokeWidth={px} />}

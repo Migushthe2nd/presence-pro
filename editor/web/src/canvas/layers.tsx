@@ -3,9 +3,10 @@ import { bounds, dist, facing, labelPoint, signedArea } from '../../../shared/ge
 import type { Floor, PlacedSensor, Pt, Room, Zone } from '../../../shared/plan';
 import { furnitureShapes } from '../furniture/icons';
 import { historyStore, usePresence } from '../history';
+import { calibrationStore } from '../calibrate';
 import { angleOf, liveStore, peopleOn, rangeMm, targetsNow, targetsOf, type Target, useSensorInfo } from '../liveStore';
 import { materialColor } from '../materials';
-import { wallOf } from '../ops';
+import { doorCentre, wallOf } from '../ops';
 import { planStore } from '../planStore';
 import { sensorColor, uiStore } from '../ui';
 
@@ -285,6 +286,28 @@ export const People = ({ floor, px }: { floor: Floor; px: number }) => {
           <circle r={9 * px} className="person-dot" strokeWidth={2.5 * px} />
         </g>
       ))}
+    </g>
+  );
+};
+
+/** Where someone stood while calibrating, and doorways, because those are easy to point out. */
+export const CalibrationMarks = ({ floor, px }: { floor: Floor; px: number }) => {
+  const { spots, busy } = calibrationStore.use((s) => s);
+  const doors = floor.rooms.flatMap((r) => r.doors.map((d) => ({ id: d.id, at: doorCentre(r, d) })));
+  return (
+    <g className="quiet calibration">
+      {doors.map((d) => (
+        <circle key={d.id} cx={d.at.x} cy={d.at.y} r={16 * px} className="doorway" strokeWidth={2 * px} strokeDasharray={`${5 * px} ${4 * px}`} />
+      ))}
+      {spots.map((s, i) => (
+        <g key={i}>
+          <circle cx={s.at.x} cy={s.at.y} r={11 * px} className="spot" />
+          <text x={s.at.x} y={s.at.y + 4 * px} fontSize={12 * px} textAnchor="middle" className="spot-number">
+            {i + 1}
+          </text>
+        </g>
+      ))}
+      {busy && <circle cx={busy.x} cy={busy.y} r={14 * px} className="measuring" strokeWidth={4 * px} />}
     </g>
   );
 };

@@ -29,7 +29,7 @@ There every room had its own map, so the rooms are put side by side. Drag them t
 
 Open **Presence Pro** in the sidebar.
 
-1. **Layout:** draw your rooms and doors, and put every sensor where it hangs. Doors matter: people can only change rooms quickly near one. To turn a sensor the right way, select it and choose **Turn it by standing somewhere**.
+1. **Layout:** draw your rooms and doors, and put every sensor where it hangs. Doors matter: people can only change rooms quickly near one. Then choose **Calibrate the sensors**: tap a spot on the map, such as a doorway, stand still there for a few seconds, and repeat. Three or four spots per sensor are enough to find out how each one really hangs.
 2. **Zones:** draw a zone for a place inside a room, like a bed or a desk. An exclusion is an area where nobody is detected, for all sensors or for some.
 3. **Apply:** your drawing is saved as you go, but Home Assistant only uses it after you press Apply. It lists what will change, and warns when an automation still uses something you removed.
 

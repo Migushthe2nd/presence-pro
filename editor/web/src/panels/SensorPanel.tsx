@@ -5,7 +5,8 @@ import { api } from '../api';
 import { isOffline, lacksAngle, liveStore, settingsToFix, useEntity, useSensorInfo } from '../liveStore';
 import { updateSensor } from '../ops';
 import { editFloor } from '../planStore';
-import { deselect, notify, setTool } from '../ui';
+import { deselect, notify } from '../ui';
+import { startCalibration } from './CalibratePanel';
 import { Back, NumberField, Section, SelectField, Toggle } from './controls';
 
 const Setting = ({ info, setting, offline }: { info: SensorInfo; setting: SensorSetting; offline: boolean }) => {
@@ -129,8 +130,8 @@ export const SensorPanel = ({ floor, sensor, canMove }: { floor: Floor; sensor: 
             <NumberField label="Down" value={sensor.y / 10} unit="cm" onSave={(v) => pose({ y: v * 10 })} />
             <NumberField label="Turned" value={sensor.rotation} unit="°" decimals={1} min={-180} max={180} onSave={(v) => pose({ rotation: v })} />
           </div>
-          <button type="button" disabled={offline} onClick={() => setTool({ kind: 'align', sensorId: sensor.id })}>
-            Turn it by standing somewhere
+          <button type="button" disabled={offline} onClick={startCalibration}>
+            Calibrate by standing somewhere
           </button>
           <button
             type="button"
