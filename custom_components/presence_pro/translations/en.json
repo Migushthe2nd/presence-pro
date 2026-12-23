@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Presence Pro",
-        "description": "Adds Presence Pro to the sidebar, where you draw your home, place your sensors and choose zones. If you used the Presence Pro app, its floor plan is copied."
+        "description": "Adds Presence Pro to the sidebar, where you draw your home, place your sensors and choose zones. You can also import your rooms from the Everything Presence Zone Configurator there. Devices appear once you press Apply."
       }
     }
   },

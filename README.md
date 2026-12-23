@@ -1,10 +1,10 @@
 # Presence Pro
 
-One floor map for all your [Everything Presence](https://github.com/EverythingSmartHome) sensors in Home Assistant, and one device for every room.
+One floor map for all your [Everything Presence](https://github.com/EverythingSmartHome) sensors in Home Assistant, and one device for every room and floor.
 
 Your sensors only have to report positions. Presence Pro follows people over the whole floor and works out who is where:
 
-- **Rooms are devices.** Each has occupancy, a people count and its own zones, however many sensors watch it.
+- **Rooms are devices.** Each has occupancy, a people count and its own zones, however many sensors watch it. So is every floor, for all its rooms together.
 - **Sensors work together.** Two sensors that see the same person count as one person.
 - **Fewer ghosts.** Radars see through walls and show someone behind them in the wrong room. When another sensor sees the real person, the ghost is ignored.
 - **As many zones as you like**, of any shape. They live in Home Assistant and not on the sensors.
@@ -17,7 +17,13 @@ The sensors stay devices of ESPHome, with their own settings, LED and firmware. 
 2. Download Presence Pro and restart Home Assistant.
 3. Go to **Settings > Devices & services > Add integration** and choose Presence Pro.
 
-It needs Home Assistant 2026.10 or newer. Coming from the Presence Pro app? Its floor plan is copied when you add the integration. Zones that had the name of their room are left out, because every room has its own occupancy now.
+It needs Home Assistant 2026.10 or newer. Nothing appears in Home Assistant until you press Apply in the editor.
+
+### Coming from the Everything Presence Zone Configurator
+
+Choose **Import from Zone Configurator** on the first screen, or later in the menu with the three dots. It copies rooms, doors, furniture and sensor positions, and reads the zones and delays from the sensors, polygons and rectangles alike. Nothing changes in the Zone Configurator or on your sensors.
+
+There every room had its own map, so the rooms are put side by side. Drag them to where they really are before you press Apply. Rooms of another floor can be imported there: choose which ones each time.
 
 ## Use
 
@@ -31,8 +37,10 @@ Open **Presence Pro** in the sidebar.
 
 ### Good to know
 
-- A room is unavailable when none of the sensors in it work, so automations can tell that apart from nobody being there.
+- A room is unavailable when none of the sensors in it work, so automations can tell that apart from nobody being there. A floor is unavailable when nobody is seen while one of its rooms is unavailable.
 - Rooms and zones stay occupied for a while after someone is lost, 15 seconds unless you change it. Someone who is seen walking away does not have to wait for that.
+- Sensors do not have to be equally fast, but let them send every position: keep **Update speed** at 0.5 seconds or less and **Extra entities update** at every update.
+- Sensors have to hang on a wall. Presence Pro cannot use one on the ceiling yet.
 - The people count is an estimate. Radars miss people who sit very still, and mix up people who stand close together.
 - Exclusions that are still stored on a sensor hide people from Presence Pro as well. Remove them there if a spot stays empty.
 
@@ -52,7 +60,7 @@ bun run build     # writes custom_components/presence_pro/frontend, which is com
 ```
 
 - `custom_components/presence_pro/tracker.py` follows people. It knows nothing about Home Assistant.
-- `hub.py` connects it to the sensors and the plan, `websocket.py` to the editor.
+- `hub.py` connects it to the sensors and the plan, `websocket.py` to the editor. `zone_configurator.py` reads the files for the import.
 - `editor/` is the page in the sidebar.
 - `dev/presence_sim/` simulates a home whose radars make the mistakes real ones make.
 - `presence-pro/` is the older version as a Home Assistant app, which wrote zones to the sensors.

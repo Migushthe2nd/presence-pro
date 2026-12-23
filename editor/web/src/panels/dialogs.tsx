@@ -1,20 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { Floor } from '../../../shared/plan';
+import type { ImportedRoom } from '../../../shared/protocol';
 import { api, friendlyName } from '../api';
 import { useChanges, type Change } from '../changes';
 import { FURNITURE_CATALOG, FURNITURE_GROUPS } from '../furniture/catalog';
 import { furnitureShapes } from '../furniture/icons';
 import { liveStore } from '../liveStore';
+import * as ops from '../ops';
 import { addFloor, applyPlan, editFloor, editPlan, planStore } from '../planStore';
 import { newId } from '../store';
 import { notify, setMode, setTool, showFloor, uiStore } from '../ui';
-import { Dialog, IconButton, TextField } from './controls';
+import { Dialog, IconButton, TextField, Toggle } from './controls';
 
 const close = () => uiStore.set({ dialog: null });
 
 // Apply
 
 const VERB = { add: 'New', change: 'Change', remove: 'Remove' } as const;
-const KIND = { room: 'Room', zone: 'Zone', exclusion: 'Exclusion', sensor: 'Sensor' } as const;
+const KIND = { floor: 'Floor', room: 'Room', zone: 'Zone', exclusion: 'Exclusion', sensor: 'Sensor' } as const;
 
 /** What else in Home Assistant uses the entities of something that will be removed. */
 const UsedBy = ({ id }: { id: string }) => {
@@ -37,7 +40,7 @@ const UsedBy = ({ id }: { id: string }) => {
 
 const ChangeRow = ({ change }: { change: Change }) => {
   const sensor = liveStore.use((s) => (change.kind === 'sensor' ? s.sensors?.find((i) => i.id === change.id)?.name : undefined));
-  const entities = change.kind === 'room' || change.kind === 'zone';
+  const entities = change.kind === 'floor' || change.kind === 'room' || change.kind === 'zone';
   return (
     <li>
       <strong>{VERB[change.what]}</strong>
@@ -186,6 +189,74 @@ export const FloorsDialog = () => {
           </button>
         </div>
       ))}
+    </Dialog>
+  );
+};
+
+// Import
+
+const placedSensors = (): Set<string> => new Set(planStore.get().plan?.floors.flatMap((f) => f.sensors.map((s) => s.id)));
+
+export const ImportDialog = ({ floor }: { floor: Floor }) => {
+  const [rooms, setRooms] = useState<ImportedRoom[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [placed] = useState(placedSensors);
+  useEffect(() => {
+    api.importable().then(
+      (found) => {
+        setRooms(found);
+        setChosen(new Set(found.filter((r) => !r.floor.sensors.some((s) => placed.has(s.id))).map((r) => r.floor.id)));
+      },
+      (e: Error) => setError(e.message),
+    );
+  }, []);
+  const list = rooms?.filter((r) => chosen.has(r.floor.id)) ?? [];
+  const add = () => {
+    editFloor(floor.id, (f) => ops.addBeside(f, list.map((r) => r.floor), placedSensors()));
+    setMode('layout');
+    uiStore.set({ dialog: null, fit: uiStore.get().fit + 1 });
+    notify(list.length > 1 ? 'Imported. Click a room, then drag it into place: walls and doors line up by themselves.' : 'Imported.');
+  };
+  const hint = (room: ImportedRoom) => {
+    const [sensor] = room.floor.sensors;
+    if (room.problem === 'ceiling') return 'Without its sensor: Presence Pro cannot use sensors on the ceiling';
+    if (!sensor) return 'Without a sensor';
+    if (placed.has(sensor.id)) return 'Its sensor is already on the plan, so only the room is copied';
+    const first = list.find((r) => r.floor.sensors[0]?.id === sensor.id);
+    if (first && first !== room) return `Its sensor goes to ${first.floor.name}, so only the room is copied`;
+    if (room.problem === 'offline') return 'Its sensor is offline, so its zones cannot be copied now';
+    const zones = room.floor.zones.length;
+    return `With its sensor and ${zones} zone${zones === 1 ? '' : 's'}`;
+  };
+  return (
+    <Dialog
+      title="Import from Zone Configurator"
+      onClose={close}
+      footer={
+        <button type="button" className="primary" disabled={list.length === 0} onClick={add}>
+          Import {list.length} room{list.length === 1 ? '' : 's'}
+        </button>
+      }
+    >
+      <p>
+        Copies rooms, doors, furniture, sensors and zones from the Everything Presence Zone Configurator to {floor.name}. Nothing changes there or on your sensors.
+      </p>
+      {error && <p className="problem">{error}</p>}
+      {!error && rooms === null && <p className="hint">Looking…</p>}
+      {rooms?.length === 0 && <p>No rooms found.</p>}
+      {rooms?.map((room) => (
+        <Toggle
+          key={room.floor.id}
+          label={room.floor.name}
+          hint={hint(room)}
+          checked={chosen.has(room.floor.id)}
+          onChange={(yes) => setChosen((old) => new Set(yes ? [...old, room.floor.id] : [...old].filter((id) => id !== room.floor.id)))}
+        />
+      ))}
+      {rooms && rooms.length > 1 && (
+        <p className="hint">The rooms are put side by side. Drag them to where they really are before you press Apply, because Presence Pro follows people from room to room.</p>
+      )}
     </Dialog>
   );
 };

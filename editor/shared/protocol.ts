@@ -1,4 +1,4 @@
-import type { Plan } from './plan';
+import type { Floor, Plan } from './plan';
 
 export interface SensorSetting {
   key: string;
@@ -49,7 +49,7 @@ export interface Tracking {
   people: LivePerson[];
   /** Readings that turned out to be someone elsewhere, seen through a wall. */
   ghosts: Array<{ floor: string; sensor: string; x: number; y: number }>;
-  /** People per room and zone, or null when no sensor can tell. */
+  /** People per floor, room and zone, or null when no sensor can tell. */
   areas: Record<string, number | null>;
 }
 
@@ -66,6 +66,13 @@ export interface PlanResponse {
   /** The plan Home Assistant uses since the last Apply. */
   applied: Plan;
   revision: number;
+}
+
+/** A room of the Everything Presence Zone Configurator, as a floor of its own. */
+export interface ImportedRoom {
+  floor: Floor;
+  /** Offline: its zones could not be read. Ceiling: its sensor cannot be used. */
+  problem: 'offline' | 'ceiling' | null;
 }
 
 /** Entity id to [seconds since epoch, state] pairs, oldest first. */

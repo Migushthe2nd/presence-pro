@@ -4,7 +4,7 @@ from collections.abc import Callable
 import itertools
 import random
 
-from presence_sim.world import Pt, World, plan
+from presence_sim.world import Pt, World, along, plan
 import pytest
 
 from custom_components.presence_pro.geometry import distance, rotate
@@ -70,6 +70,82 @@ def test_two_sensors_see_one_person(seed: int) -> None:
     assert len(person.direct(run.now)) == 2
     assert distance(person.at, (2500, 1300)) < 400
     assert run.seconds("living", 2) == 0
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_lost_in_one_room_and_found_in_another_is_one_person_on_the_floor(seed: int) -> None:
+    run = Run(seed=seed)
+    run.wait(3, (2500, 1300))
+    # Nobody sees the way to the kitchen.
+    run.wait(3)
+    counts = run.wait(2, (7000, 2000))
+    assert occupied(counts) == {"living": 1, "kitchen": 1}
+    assert run.tracker.total == 1
+    run.wait(2, (7000, 2000), (2500, 1300))
+    assert run.tracker.total == 2
+    # Two people lost, one found again.
+    run.wait(3)
+    run.wait(2, (2500, 4800))
+    assert run.tracker.total == 2
+    run.wait(20)
+    assert run.tracker.total == 0
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("gap", [0.6, 1.0, 1.4])
+def test_out_of_sight_between_two_rooms_is_one_person_on_the_floor(seed: int, gap: float) -> None:
+    run = Run(seed=seed)
+    run.wait(4, (4400, 1600))
+    run.wait(gap)
+    run.wait(2, (4400 + 1300 * gap, 1600))
+    assert run.tracker.total == 1
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_two_people_who_are_both_lost_for_a_moment_stay_two(seed: int) -> None:
+    living, kitchen = (2500, 1300), (7000, 2000)
+    run = Run(seed=seed)
+    run.wait(4, living, kitchen)
+    run.wait(3, kitchen)
+    run.wait(2.2)
+    run.wait(1, kitchen)
+    assert occupied(run.tracker.counts) == {"living": 1, "kitchen": 1}
+    assert run.tracker.total == 2
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_a_late_sensor_does_not_double_someone_who_walks(seed: int) -> None:
+    """Sensors have their own update speed and delay, so one can be where someone was a while ago."""
+    run = Run(seed=seed)
+    path = [(900, 1000), (3600, 900), (4200, 2000), (3300, 3200), (1200, 3000), (2400, 1800)]
+    for step in range(200):
+        run.now += STEP
+        readings = []
+        for slug, late in (("living_room_sensor", 0.1), ("sofa_sensor", 0.9)):
+            run.world.people = [along(1200, path, max(0.0, step * STEP - late))]
+            readings += [r for r in run.readings() if r.sensor == slug]
+        run.tracker.update(run.now, readings)
+        run.log.append(run.tracker.counts)
+    assert run.seconds("living", 2) == 0
+
+
+@pytest.mark.parametrize(
+    ("seed", "before", "after", "room"),
+    [
+        # Where someone was is only held by a ghost, which is just as well the ghost of who is really there.
+        (1, (7000, 3300), (2400, 4700), "hall"),
+        (0, (2100, 2200), (7100, 1900), "kitchen"),
+        (4, (6300, 3500), (3400, 3000), "living"),
+        # The real reading was taken for a ghost.
+        (4, (5800, 1200), (2600, 4400), "hall"),
+    ],
+)
+def test_turning_up_elsewhere_leaves_nobody_behind(seed: int, before: Pt, after: Pt, room: str) -> None:
+    run = Run(seed=seed)
+    run.wait(3, before)
+    counts = run.wait(24, after)
+    assert {area for area in ("living", "kitchen", "hall") if counts[area]} == {room}
+    assert run.tracker.total == 1
 
 
 @pytest.mark.parametrize("seed", range(5))

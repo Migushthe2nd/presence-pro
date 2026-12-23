@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -76,13 +77,17 @@ class Sensor:
         }
 
 
-def _match(profile: dict[str, Any], entries: list[er.RegistryEntry]) -> tuple[dict[str, str], list[str]]:
-    # Names from the firmware stay the same when someone renames an entity.
-    by_name: dict[str, er.RegistryEntry] = {}
+def by_firmware_name(entries: Iterable[er.RegistryEntry]) -> dict[str, er.RegistryEntry]:
+    """Return entities by the name they have in the firmware, which stays the same when someone renames them."""
+    result: dict[str, er.RegistryEntry] = {}
     for entry in entries:
-        by_name[f"{entry.domain}.{_unique_id_tail(entry.unique_id)}"] = entry
+        result[f"{entry.domain}.{_unique_id_tail(entry.unique_id)}"] = entry
         if entry.original_name:
-            by_name[f"{entry.domain}.{_slug(entry.original_name)}"] = entry
+            result[f"{entry.domain}.{_slug(entry.original_name)}"] = entry
+    return result
+
+
+def _match(profile: dict[str, Any], by_name: dict[str, er.RegistryEntry]) -> tuple[dict[str, str], list[str]]:
     entities: dict[str, str] = {}
     disabled: list[str] = []
     for key, definition in profile["entities"].items():
@@ -111,7 +116,8 @@ def find_sensors(hass: HomeAssistant, profiles: list[dict[str, Any]]) -> dict[st
         # Cheap test first: most devices are something else.
         if not any(e.domain == "sensor" and "arget" in f"{e.original_name}{e.unique_id}" for e in entries):
             continue
-        matches = [(profile, *_match(profile, entries)) for profile in profiles]
+        by_name = by_firmware_name(entries)
+        matches = [(profile, *_match(profile, by_name)) for profile in profiles]
         matches = [m for m in matches if "target1X" in m[1] and "target1Y" in m[1]]
         if not matches:
             continue
@@ -144,16 +150,17 @@ def find_sensors(hass: HomeAssistant, profiles: list[dict[str, Any]]) -> dict[st
     return found
 
 
-def _number(state: State | None) -> float | None:
+def number(state: State | None) -> float | None:
+    """Return the state as a number, or None when it is not one."""
     try:
         return float(state.state) if state else None
     except ValueError:
         return None
 
 
-def _millimetres(state: State | None) -> float | None:
+def millimetres(state: State | None) -> float | None:
     """Return a length in millimetres, whatever unit someone chose for the entity."""
-    if state is None or (value := _number(state)) is None:
+    if state is None or (value := number(state)) is None:
         return None
     unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
     if unit not in DistanceConverter.VALID_UNITS:
@@ -165,7 +172,7 @@ def _millimetres(state: State | None) -> float | None:
 def installation_angle(hass: HomeAssistant, sensor: Sensor) -> float | None:
     """Return how far the firmware turns its coordinates, or None when nobody can tell."""
     if entity_id := sensor.entities.get("installationAngle"):
-        return _number(hass.states.get(entity_id))
+        return number(hass.states.get(entity_id))
     return None if "installationAngle" in sensor.disabled else 0
 
 
@@ -182,7 +189,7 @@ def targets(hass: HomeAssistant, sensor: Sensor) -> list[tuple[int, Pt]]:
     result: list[tuple[int, Pt]] = []
     for n in range(1, sensor.targets + 1):
         ids = [sensor.entities.get(f"target{n}{part}") for part in ("X", "Y", "Active")]
-        x, y = (_millimetres(hass.states.get(i)) if i else None for i in ids[:2])
+        x, y = (millimetres(hass.states.get(i)) if i else None for i in ids[:2])
         # The firmware reports 0, 0 for nobody.
         if x is None or y is None or (x == 0 and y == 0):
             continue

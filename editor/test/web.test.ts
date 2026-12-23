@@ -70,6 +70,25 @@ describe('rooms', () => {
   });
 });
 
+test('imported rooms are put side by side with everything in them, and a sensor only once', () => {
+  const at = (id: string, x: number, sensor: string): Floor => ({
+    ...emptyFloor(id, id),
+    rooms: [room({ id: `${id}-room`, points: ops.rectangle({ x, y: 500 }, { x: x + 2000, y: 3500 }), doors: [] })],
+    furniture: [{ ...floor().furniture[0], id: `${id}-desk`, x: x + 5000 }],
+    sensors: [{ id: sensor, x, y: 500, rotation: -45 }],
+    zones: [{ ...floor().zones[0], id: `${id}-zone`, points: ops.rectangle({ x: x - 300, y: 500 }, { x: x + 700, y: 1500 }) }],
+  });
+  const alone = ops.addBeside(emptyFloor('f', 'Home'), [at('a', -2000, 's1'), at('b', 700, 's1')], new Set());
+  expect(alone.rooms.map((r) => r.points[0])).toEqual([{ x: 0, y: 0 }, { x: 3000, y: 0 }]);
+  expect(alone.furniture.map((f) => f.x)).toEqual([5000, 8000]);
+  expect(alone.sensors).toEqual([{ id: 's1', x: 0, y: 0, rotation: -45 }]);
+  expect(alone.zones.map((z) => [z.id, z.points[0].x])).toEqual([['a-zone', -300]]);
+  const more = ops.addBeside(floor(), [at('a', -2000, 's1'), at('b', 0, 's2')], new Set(['s1']));
+  expect(more.rooms.map((r) => r.points[0].x)).toEqual([0, 5000, 8000]);
+  expect(more.sensors.map((s) => s.id)).toEqual(['s1', 's2']);
+  expect(() => parsePlan({ version: 2, floors: [more] })).not.toThrow();
+});
+
 describe('sensors and zones', () => {
   test('mounts on a wall looking into the room, and diagonally in a corner', () => {
     expect(ops.mountSensor([room()], { x: 2000, y: 100 }, 400)).toEqual({ x: 2000, y: 0, rotation: 0 });
@@ -161,12 +180,14 @@ describe('what Apply would change', () => {
   const plan = (f: Floor): Plan => ({ version: 2, floors: [f] });
   test('only things that matter to Home Assistant', () => {
     const f = floor();
-    const cosmetic = { ...f, name: 'New', furniture: [], rooms: [{ ...f.rooms[0], material: 'tile', doors: [{ ...f.rooms[0].doors[0], swing: 'out' as const }] }] };
+    const cosmetic = { ...f, furniture: [], rooms: [{ ...f.rooms[0], material: 'tile', doors: [{ ...f.rooms[0].doors[0], swing: 'out' as const }] }] };
     expect(changesBetween(plan(f), plan(cosmetic))).toEqual([]);
   });
-  test('a new floor name matters for zones outside the rooms', () => {
-    const f = floor({ zones: [{ ...floor().zones[0], points: ops.rectangle({ x: 9000, y: 0 }, { x: 9900, y: 900 }) }] });
-    expect(changesBetween(plan(f), plan({ ...f, name: 'New' })).map((c) => [c.name, ...c.how])).toEqual([['Desk', 'floor name']]);
+  test('a floor matters as soon as there is something on it', () => {
+    const f = floor();
+    expect(changesBetween(plan(f), plan({ ...f, name: 'New' }))).toEqual([{ kind: 'floor', id: 'f', name: 'New', what: 'change', how: ['name'] }]);
+    expect(changesBetween(plan(emptyFloor('f', 'Home')), plan(emptyFloor('f', 'New')))).toEqual([]);
+    expect(changesBetween(plan(emptyFloor('f', 'Home')), plan({ ...f, sensors: [], zones: [] })).map((c) => [c.what, c.kind])).toEqual([['add', 'floor'], ['add', 'room']]);
   });
   test('names what is new, different and gone', () => {
     const f = floor();

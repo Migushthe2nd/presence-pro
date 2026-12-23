@@ -5,10 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-import json
-from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Literal
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
@@ -17,11 +15,10 @@ from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
-from homeassistant.util import slugify
 
-from .const import DOMAIN, LOGGER, vol
+from .const import DOMAIN, LOGGER
 from .geometry import in_polygon, rotate, sample
-from .plan import Plan, empty_plan, from_app, outline, parse_plan, room_of_zone
+from .plan import Plan, empty_plan, outline, parse_plan, room_of_zone
 from .sensors import Sensor, find_sensors, installation_angle, is_online, load_profiles, targets
 from .tracker import FloorMap, Reading, Tracker
 
@@ -36,8 +33,6 @@ TICK_S = 0.25
 READY_S = 0.6
 BACKUP_EVERY_S = 600
 BACKUPS_KEPT = 20
-# Where the Presence Pro app keeps its plan.
-APP_PLAN = "presence-pro/plan.json"
 
 
 class RevisionConflict(Exception):
@@ -46,13 +41,13 @@ class RevisionConflict(Exception):
 
 @dataclass(frozen=True)
 class Area:
-    """A room or zone that has entities in Home Assistant."""
+    """A floor, room or zone that has entities in Home Assistant."""
 
     id: str
     name: str
-    is_zone: bool
+    kind: Literal["floor", "room", "zone"]
     area_id: str | None
-    # The device it belongs to: a room, or the floor for zones that are not in any room.
+    # The device it belongs to. For a zone that is its room, or the floor when it is not in any room.
     device_id: str
     device_name: str
     # The sensors that have to work to know if someone is there.
@@ -60,7 +55,7 @@ class Area:
 
 
 def areas_of(plan: Plan, sensors: dict[str, Sensor]) -> dict[str, Area]:
-    """Return all rooms and zones of a plan."""
+    """Return all floors, rooms and zones of a plan. The areas of a floor come right after it."""
     result: dict[str, Area] = {}
     for floor in plan["floors"]:
         poses = FloorMap(floor, {i: s.fov for i, s in sensors.items()}).sensors
@@ -84,19 +79,22 @@ def areas_of(plan: Plan, sensors: dict[str, Sensor]) -> dict[str, Area]:
                 >= 0.1 * max(1, len(points))
             )
 
+        zones = [zone for zone in floor["zones"] if zone["type"] == "regular"]
+        if floor["rooms"] or zones:
+            result[floor["id"]] = Area(
+                floor["id"], floor["name"], "floor", None, floor["id"], floor["name"], frozenset(poses)
+            )
         for room in floor["rooms"]:
             result[room["id"]] = Area(
-                room["id"], room["name"], False, room["areaId"], room["id"], room["name"], watching(room)
+                room["id"], room["name"], "room", room["areaId"], room["id"], room["name"], watching(room)
             )
-        for zone in floor["zones"]:
-            if zone["type"] != "regular":
-                continue
+        for zone in zones:
             room = room_of_zone(floor, zone)
             owner = room or floor
             result[zone["id"]] = Area(
                 zone["id"],
                 zone["name"],
-                True,
+                "zone",
                 zone["areaId"],
                 owner["id"],
                 owner["name"],
@@ -143,41 +141,14 @@ class Hub:
     # Start and stop
 
     async def async_load(self) -> None:
-        """Read the stored plan, or take over the one of the app."""
+        """Read the stored plan."""
         self._profiles = await self.hass.async_add_executor_job(load_profiles)
         if data := await self._store.async_load():
             self.draft, self.applied, self.revision = data["draft"], data["applied"], data["revision"]
             self._assigned = data["assigned"]
-        elif plan := await self._load_from_app():
-            self.draft = self.applied = plan
         self._find_sensors()
         self._use_plan()
         await self._save()
-
-    async def _load_from_app(self) -> Plan | None:
-        path = Path(self.hass.config.path(APP_PLAN))
-
-        def read() -> Any:
-            return json.loads(path.read_text("utf-8"))["plan"] if path.is_file() else None
-
-        try:
-            if (old := await self.hass.async_add_executor_job(read)) is None:
-                return None
-            plan = from_app(old)
-        except (OSError, ValueError, KeyError, TypeError, vol.Invalid) as err:
-            LOGGER.warning("The plan of the Presence Pro app could not be used: %s", err)
-            return None
-        areas = {slugify(a.name): a.id for a in ar.async_get(self.hass).async_list_areas()}
-        for floor in plan["floors"]:
-            for room in floor["rooms"]:
-                room["areaId"] = areas.get(slugify(room["name"]))
-            for zone in floor["zones"]:
-                # An area for part of a room is often called something like "Bedroom: bed".
-                room = room_of_zone(floor, zone)
-                full = f"{room['name']} {zone['name']}" if room else ""
-                zone["areaId"] = areas.get(slugify(full)) or areas.get(slugify(zone["name"]))
-        LOGGER.info("Took over the floor plan of the Presence Pro app")
-        return plan
 
     @callback
     def async_start(self) -> None:
@@ -261,6 +232,11 @@ class Hub:
         """Track with the applied plan."""
         fov = {i: s.fov for i, s in self.sensors.items()}
         before, self._trackers = self._trackers, {f["id"]: Tracker(FloorMap(f, fov)) for f in self.applied["floors"]}
+        # What a sensor sees that is new on its floor also has to be confirmed first.
+        used = {
+            i for f, t in self._trackers.items() if f in before for i in t.floor.sensors if i in before[f].floor.sensors
+        }
+        self._online = {i: since for i, since in self._online.items() if i in used}
         for floor_id, tracker in self._trackers.items():
             if floor_id in before:
                 tracker.take_over(before[floor_id])
@@ -292,6 +268,8 @@ class Hub:
         for floor_id, tracker in self._trackers.items():
             tracker.update(now, self._readings(tracker.floor))
             counts |= tracker.counts
+            if floor_id in self.areas:
+                counts[floor_id] = tracker.total
             people += [
                 {
                     "id": f"{floor_id}/{p.id}",
@@ -308,9 +286,16 @@ class Hub:
             ghosts += [
                 {"floor": floor_id, "sensor": s, "x": round(at[0]), "y": round(at[1])} for s, at in tracker.ghosts
             ]
+        floor = ""
         for area in self.areas.values():
-            if not (area.sensors & ready or (counts.get(area.id) and area.sensors & self._online.keys())):
-                counts[area.id] = None
+            if area.kind == "floor":
+                floor = area.id
+            if area.sensors & ready or (counts.get(area.id) and area.sensors & self._online.keys()):
+                continue
+            counts[area.id] = None
+            # A floor is only empty when that is certain for every room that has a sensor.
+            if area.sensors and not counts[floor]:
+                counts[floor] = None
         if counts != self.counts:
             self.counts = counts
             async_dispatcher_send(self.hass, SIGNAL_AREAS)

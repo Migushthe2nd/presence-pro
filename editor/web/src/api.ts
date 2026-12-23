@@ -1,5 +1,5 @@
 import type { Plan } from '../../shared/plan';
-import type { HistoryResponse, PlanResponse, SensorInfo, SensorSetting, ServerMessage } from '../../shared/protocol';
+import type { HistoryResponse, ImportedRoom, PlanResponse, SensorInfo, SensorSetting, ServerMessage } from '../../shared/protocol';
 
 /** The part of Home Assistant's own connection this editor uses. */
 export interface Connection {
@@ -77,6 +77,7 @@ export const api = {
   getPlan: () => call<PlanResponse>('presence_pro/plan/get'),
   savePlan: (plan: Plan, revision: number, replace = false) => call<{ revision: number }>('presence_pro/plan/save', { plan, revision, replace }),
   applyPlan: (revision: number) => call<null>('presence_pro/plan/apply', { revision }),
+  importable: () => call<ImportedRoom[]>('presence_pro/import'),
   areas: () => call<Array<{ area_id: string; name: string }>>('config/area_registry/list'),
   /** Automations, scripts and the like that use an entity. */
   usedBy: async (entityId: string): Promise<string[]> => {

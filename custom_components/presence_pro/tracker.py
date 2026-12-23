@@ -7,7 +7,7 @@ in the wrong direction. This module turns those points into people, each in one 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 import itertools
 import math
@@ -29,6 +29,8 @@ STEP_MM = 1000
 # How far apart two sensors place one person.
 SAME_PERSON_MM = 1000
 MERGE_S = 1.0
+# Sensors do not report at the same moment, so one can still be where someone was this long ago.
+LATE_S = 1.2
 # A ghost is as far from the sensor as the real person, and its direction is not random either. The two antennas
 # only measure the sine of the angle. Someone behind the sensor has the same sine as in front of it, and near the
 # sides the measurement wraps around by this much. Measured on LD2450 radars, where it is the same everywhere.
@@ -41,6 +43,9 @@ GHOST_S = 0.3
 GHOST_AFTER_MISMATCH_S = 3.0
 # Radars lag, so a ghost strays from that distance now and then. Longer than this means it is someone else.
 GHOST_STRAY_S = 4.0
+GHOST_UNSURE_S = 1.0
+# New people can still turn out to be ghosts of one that was taken for a ghost itself.
+GHOST_RETHINK_S = 6.0
 # Readings a little outside a room belong to it; farther away there is no room.
 OUTSIDE_MM = 600
 DOOR_REACH_MM = 500
@@ -213,6 +218,16 @@ class Person:
     close: dict[int, float] = field(default_factory=dict)
     ghostly: dict[int, float] = field(default_factory=dict)
     mismatched: bool = False
+    # Where a sensor really saw them in the last moments.
+    path: list[tuple[float, Pt]] = field(default_factory=list)
+    # Since when a reading that was taken for their ghost explains more than they do.
+    doubted: float | None = None
+    # Since when they are only a ghost, which can also be the ghost of someone else.
+    unsure: float | None = None
+
+    def away(self, p: Pt) -> float:
+        """Return how far a reading is from this person, now or a moment ago."""
+        return min(distance(at, p) for at in (self.at, *(at for _, at in self.path)))
 
     def direct(self, now: float) -> dict[str, _Link]:
         """Return the sensors that really see this person right now."""
@@ -223,6 +238,8 @@ class Person:
 class _Member:
     at: Pt
     last: float
+    # When a sensor really saw them, and not only their ghost.
+    seen: float
     lost: bool = False
 
 
@@ -238,20 +255,24 @@ class _Presence:
         if (member := self.members.pop(old, None)) and new not in self.members:
             self.members[new] = member
 
-    def update(self, now: float, inside: Mapping[int, Person], alive: Mapping[int, Person]) -> None:
+    def update(self, now: float, inside: Mapping[int, Person], alive: Mapping[int, Person]) -> dict[int, int]:
+        """Return who turned out to be someone who was lost here."""
+        same: dict[int, int] = {}
         for person in inside.values():
             if person.id not in self.members and now - person.born < COAST_S:
                 # Most likely the one who was lost here.
                 lost = [(distance(m.at, person.at), i) for i, m in self.members.items() if m.lost]
                 if lost and min(lost)[0] <= FOUND_AGAIN_MM:
-                    del self.members[min(lost)[1]]
-            self.members[person.id] = _Member(person.at, now)
+                    same[person.id] = min(lost)[1]
+                    del self.members[same[person.id]]
+            self.members[person.id] = _Member(person.at, now, person.path[-1][0])
         for i, member in list(self.members.items()):
             if i in inside:
                 continue
             member.lost = i not in alive
             if now - member.last > (self.off_delay if member.lost else min(LEAVE_S, self.off_delay)):
                 del self.members[i]
+        return same
 
 
 class Tracker:
@@ -266,10 +287,15 @@ class Tracker:
         # Per target of a sensor: its reading, and since when that has not changed.
         self._still: dict[tuple[str, int], tuple[Pt, float]] = {}
         self._last = 0.0
+        # The number of people in all rooms and zones together.
+        self.total = 0
+        # People who are someone who was lost a moment ago, maybe in another room. Nobody is counted twice.
+        self._same: dict[int, int] = {}
 
     def take_over(self, old: Tracker) -> None:
         """Go on with the people of a tracker for an earlier version of this floor."""
         self.people, self._ids, self._last, self._still = old.people, old._ids, old._last, old._still
+        self.total, self._same = old.total, old._same
         for person in self.people.values():
             person.links = {s: link for s, link in person.links.items() if s in self.floor.sensors}
             if person.room not in self.floor.rooms:
@@ -317,11 +343,32 @@ class Tracker:
         for person in list(self.people.values()):
             self._sort_out(now, person)
         self._drop_ghosts(now)
+        self._let_go(now)
+        self._rethink(now)
         self._merge(now)
         for person in list(self.people.values()):
             self._move(now, elapsed, person)
         for area, presence in self._presence.items():
-            presence.update(now, self._inside(area), self.people)
+            self._same |= presence.update(now, self._inside(area), self.people)
+        self._count()
+
+    def _count(self) -> None:
+        """Count everyone once. Someone who is lost in one room and turns up in another is one person on the floor."""
+        everyone = [entry for p in self._presence.values() for entry in p.members.items()]
+        # The latest one counts for someone who is a member of more than one.
+        members = dict(sorted(everyone, key=lambda entry: entry[1].last))
+        self._same = {new: old for new, old in self._same.items() if new in members}
+        for i, member in members.items():
+            if not member.lost or i in self._same.values():
+                continue
+            found = [
+                (distance(member.at, p.at), p.id)
+                for p in self.people.values()
+                if p.id in members and p.id not in self._same and p.born > member.seen
+            ]
+            if found:
+                self._same[min(found)[1]] = i
+        self.total = len(members.keys() - self._same.values()) or int(bool(members))
 
     def _inside(self, area: str) -> dict[int, Person]:
         return {i: p for i, p in self.people.items() if p.confirmed and (p.room == area or area in p.zones)}
@@ -353,7 +400,7 @@ class Tracker:
                 if recent and (step := distance(link.at, reading.at)) <= STEP_MM:
                     options.append((step - (300 if link.target == reading.target else 0), person.id, n, link.ghost))
                     continue
-                away = distance(person.at, reading.at)
+                away = person.away(reading.at)
                 if away <= SAME_PERSON_MM and self._joined(
                     person.at, person.room, reading.at, self.floor.room_at(reading.at)
                 ):
@@ -393,6 +440,8 @@ class Tracker:
                 continue
             near = min(others, key=lambda o: distance(o.at, link.at))
             close = distance(near.at, link.at) <= SAME_PERSON_MM * (1 if link.ghost else 1.4)
+            if not close and not link.ghost and max(person.away(link.at), person.away(near.at)) <= SAME_PERSON_MM:
+                continue
             if close and self.floor.room_at(near.at) == self.floor.room_at(link.at):
                 link.ghost = False
             elif link.ghost:
@@ -448,19 +497,88 @@ class Tracker:
                     self._replace(ghost, person)
                     break
 
+    def _let_go(self, now: float) -> None:
+        """Forget someone who is only a ghost by now, when that can just as well be the ghost of someone else."""
+        for person in list(self.people.values()):
+            active = {s: link for s, link in person.links.items() if link.time == now}
+            if not active or person.direct(now):
+                person.unsure = None
+                continue
+            for other in self.people.values():
+                if (
+                    other is not person
+                    and other.confirmed
+                    and other.direct(now)
+                    and not any(link.time == now for s, link in other.links.items() if s in active)
+                    and all(self._is_ghost(s, link.at, other.at) for s, link in active.items())
+                ):
+                    break
+            else:
+                continue
+            if person.unsure is None:
+                person.unsure = now
+            elif now - person.unsure >= GHOST_UNSURE_S:
+                other.links |= active
+                self._remove(person)
+
+    def _rethink(self, now: float) -> None:
+        """Turn it around when a ghost explains more readings as the real person than the other way round."""
+        for person in list(self.people.values()):
+            if person.id not in self.people:
+                continue
+            active = {s: link for s, link in person.links.items() if link.time == now}
+            for link in active.values():
+                if not link.ghost:
+                    continue
+                same = {s for s, o in active.items() if distance(o.at, link.at) <= SAME_PERSON_MM}
+                if not all(s in same or self._is_ghost(s, o.at, link.at) for s, o in active.items()):
+                    continue
+                if self.floor.room_at(link.at) is None or self._unseen_by(link.at, same):
+                    continue
+                others = [
+                    p
+                    for p in self.people.values()
+                    if p is not person
+                    and (seen := p.direct(now))
+                    and now - p.born <= GHOST_RETHINK_S
+                    and not seen.keys() & active.keys()
+                    and all(self._is_ghost(s, o.at, link.at) for s, o in seen.items())
+                ]
+                if others or (len(same) > 1 and not person.direct(now)):
+                    break
+            else:
+                person.doubted = None
+                continue
+            if person.doubted is None:
+                person.doubted = now
+            if now - person.doubted < GHOST_S:
+                continue
+            person.doubted, person.at, person.path = None, link.at, [(now, link.at)]
+            person.room, person.moving = self.floor.room_at(link.at), None
+            for s, o in active.items():
+                o.ghost, o.stray = s not in same, None
+            for other in others:
+                for s, o in other.direct(now).items():
+                    o.ghost = True
+                    person.links[s] = o
+                self._replace(other, person)
+
     def _likelier(self, now: float, a: Person, b: Person) -> bool:
         """Choose between two people who could each be the ghost of the other. Without a choice, neither counts."""
 
         def key(p: Person) -> tuple[bool, int, int]:
             members = self._presence[p.room].members.values() if p.room else ()
             found_again = any(m.lost and distance(m.at, p.at) <= FOUND_AGAIN_MM for m in members)
-            should_see = sum(
-                s not in p.direct(now) and distance(o.at, p.at) <= RANGE_MM and not self.floor.hidden(s, p.at)
-                for s, o in self.floor.sensors.items()
-            )
-            return found_again, -should_see, -p.id
+            return found_again, -self._unseen_by(p.at, p.direct(now)), -p.id
 
         return key(a) > key(b)
+
+    def _unseen_by(self, at: Pt, seen_by: Container[str]) -> int:
+        """Return how many sensors should see someone at this place, but do not."""
+        return sum(
+            s not in seen_by and distance(o.at, at) <= RANGE_MM and not self.floor.hidden(s, at)
+            for s, o in self.floor.sensors.items()
+        )
 
     def _merge(self, now: float) -> None:
         """Join two people who stay close together and are never seen by the same sensor."""
@@ -473,7 +591,7 @@ class Tracker:
             both = any(
                 now - a.links[s].time <= COAST_S and now - b.links[s].time <= COAST_S for s in a.links.keys() & b.links
             )
-            if both or distance(a.at, b.at) > SAME_PERSON_MM or not self._joined(a.at, a.room, b.at, b.room):
+            if both or min(a.away(b.at), b.away(a.at)) > SAME_PERSON_MM or not self._joined(a.at, a.room, b.at, b.room):
                 a.close.pop(b.id, None)
                 continue
             if now - a.close.setdefault(b.id, now) >= MERGE_S:
@@ -483,6 +601,8 @@ class Tracker:
 
     def _replace(self, old: Person, new: Person) -> None:
         self._remove(old)
+        if old.id in self._same:
+            self._same.setdefault(new.id, self._same.pop(old.id))
         for presence in self._presence.values():
             presence.replace(old.id, new.id)
 
@@ -505,6 +625,7 @@ class Tracker:
                 person.at[0] + (target[0] - person.at[0]) * part,
                 person.at[1] + (target[1] - person.at[1]) * part,
             )
+            person.path = [step for step in person.path if now - step[0] <= LATE_S] + [(now, person.at)]
             # Someone who may turn out to be a ghost has to wait for that.
             person.confirmed |= now - person.born >= CONFIRM_S and not person.ghostly
             self._place(now, person)

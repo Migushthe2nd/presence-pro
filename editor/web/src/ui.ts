@@ -18,7 +18,7 @@ export type Tool =
   | { kind: 'sensor'; sensorId: string }
   | { kind: 'align'; sensorId: string };
 
-export type Dialog = 'apply' | 'furniture' | 'floors' | null;
+export type Dialog = 'apply' | 'furniture' | 'floors' | 'import' | null;
 
 export interface UiState {
   mode: Mode;

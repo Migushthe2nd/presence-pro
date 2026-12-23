@@ -66,7 +66,10 @@ export const LivePanel = ({ floor }: { floor: Floor }) => {
   const loose = zones.filter((z) => !z.room);
   return (
     <>
-      <h2>{floor.name}</h2>
+      <header>
+        <h2>{floor.name}</h2>
+        {floor.rooms.length > 0 && <Presence id={floor.id} />}
+      </header>
       {floor.rooms.length === 0 && <p className="hint">Draw a room in Layout to see who is in it.</p>}
       {floor.rooms.map((r) => (
         <RoomState key={r.id} room={r} zones={zones.filter((z) => z.room === r.id).map((z) => z.zone)} />

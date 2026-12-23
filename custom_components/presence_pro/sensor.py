@@ -1,4 +1,4 @@
-"""How many people are in a room or zone."""
+"""How many people are on a floor or in a room or zone."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from .hub import PresenceProConfigEntry
 async def async_setup_entry(
     hass: HomeAssistant, entry: PresenceProConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    """Add the rooms and zones of the plan."""
+    """Add the floors, rooms and zones of the plan."""
     async_setup_areas(hass, entry, async_add_entities, People)
 
 

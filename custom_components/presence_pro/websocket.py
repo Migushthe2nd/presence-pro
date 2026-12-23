@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from .const import DOMAIN, vol
 from .entity import async_use_plan
 from .hub import Hub, PresenceProConfigEntry, RevisionConflict
+from .zone_configurator import async_import_rooms
 
 type _Handler = Callable[
     [HomeAssistant, websocket_api.ActiveConnection, dict[str, Any], PresenceProConfigEntry], Awaitable[None]
@@ -38,7 +39,7 @@ def _with_entry(handler: _Handler) -> Callable[..., Awaitable[None]]:
 @callback
 def async_register(hass: HomeAssistant) -> None:
     """Register all commands."""
-    for command in (ws_subscribe, ws_plan_get, ws_plan_save, ws_plan_apply):
+    for command in (ws_subscribe, ws_plan_get, ws_plan_save, ws_plan_apply, ws_import):
         websocket_api.async_register_command(hass, command)
 
 
@@ -113,3 +114,17 @@ async def ws_plan_apply(
     await entry.runtime_data.async_apply(msg["revision"])
     async_use_plan(hass, entry)
     connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "presence_pro/import"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_with_entry
+async def ws_import(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    entry: PresenceProConfigEntry,
+) -> None:
+    """Return the rooms of the Everything Presence Zone Configurator, for the editor to add."""
+    connection.send_result(msg["id"], await async_import_rooms(hass, entry.runtime_data.sensors))

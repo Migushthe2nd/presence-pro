@@ -10,7 +10,7 @@ import { zoneTypeLabel } from './ops';
 import { editPlan, keepMine, loadPlan, loadTheirs, planStore, redo, undo } from './planStore';
 import { notify, setMode, setTool, showFloor, stopTool, uiStore, useFloor, type Mode, type Tool } from './ui';
 import { Icon, IconButton, Menu, Toggle, type IconName } from './panels/controls';
-import { ApplyDialog, FloorsDialog, FurnitureDialog } from './panels/dialogs';
+import { ApplyDialog, FloorsDialog, FurnitureDialog, ImportDialog } from './panels/dialogs';
 import { HistoryBar } from './panels/HistoryBar';
 import { LayoutPanel, useUnplaced } from './panels/LayoutPanel';
 import { LivePanel } from './panels/LivePanel';
@@ -113,6 +113,9 @@ const TopBar = ({ floor, onMenu }: { floor: Floor; onMenu: () => void }) => {
       <Menu icon="more" label="More">
         {(done) => (
           <>
+            <button type="button" onClick={() => (done(), uiStore.set({ dialog: 'import' }))}>
+              Import from Zone Configurator
+            </button>
             <button type="button" onClick={() => (done(), exportPlan())}>
               Save plan to a file
             </button>
@@ -288,6 +291,9 @@ const Welcome = () => {
       >
         Draw the first room
       </button>
+      <button type="button" onClick={() => uiStore.set({ dialog: 'import' })}>
+        Import from Zone Configurator
+      </button>
     </div>
   );
 };
@@ -381,6 +387,7 @@ export const App = ({ onMenu }: { onMenu: () => void }) => {
       {dialog === 'apply' && <ApplyDialog />}
       {dialog === 'furniture' && <FurnitureDialog />}
       {dialog === 'floors' && <FloorsDialog />}
+      {dialog === 'import' && <ImportDialog floor={floor} />}
     </div>
   );
 };

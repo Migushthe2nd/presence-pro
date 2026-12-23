@@ -1,4 +1,4 @@
-"""Rooms and zones as entities."""
+"""Floors, rooms and zones as entities."""
 
 from __future__ import annotations
 
@@ -20,18 +20,18 @@ SIGNAL_PLAN = f"{DOMAIN}_plan"
 
 
 def _device(hub: Hub, area: Area) -> dict[str, Any]:
-    """Return the device of a room, or of the floor for a zone outside every room."""
+    """Return the device of a floor or room."""
     return {
         "identifiers": {(DOMAIN, area.device_id)},
         "name": area.device_name,
         "manufacturer": "Presence Pro",
-        "model": "Room" if area.device_id in hub.areas else "Floor",
+        "model": hub.areas[area.device_id].kind.capitalize(),
         "entry_type": DeviceEntryType.SERVICE,
     }
 
 
 class AreaEntity(Entity):
-    """Something about one room or zone."""
+    """Something about one floor, room or zone."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -39,7 +39,7 @@ class AreaEntity(Entity):
     kind: str
 
     def __init__(self, hub: Hub, area: Area) -> None:
-        """Belong to the device of the room."""
+        """Belong to the device of the floor or room."""
         self.hub = hub
         self.area = area
         self._attr_unique_id = f"{area.id}-{self.kind}"
@@ -47,14 +47,14 @@ class AreaEntity(Entity):
         self._name_zone()
         self._attr_device_info = DeviceInfo(**_device(hub, area))
         # Home Assistant would put the area in front: "binary_sensor.kitchen_kitchen_occupancy".
-        parts = [area.device_name, area.name] if area.is_zone else [area.device_name]
-        if not (area.is_zone and self.kind == "occupancy"):
+        parts = [area.device_name, area.name] if area.kind == "zone" else [area.device_name]
+        if not (area.kind == "zone" and self.kind == "occupancy"):
             parts.append(self.kind)
         self.entity_id = f"{self.domain}.{slugify(' '.join(parts))}"
 
     def _name_zone(self) -> None:
-        # Rooms are named by their device.
-        if self.area.is_zone:
+        # Floors and rooms are named by their device.
+        if self.area.kind == "zone":
             self._attr_name = self.area.name if self.kind == "occupancy" else f"{self.area.name} {self.kind}"
 
     @property
@@ -64,7 +64,7 @@ class AreaEntity(Entity):
 
     @property
     def available(self) -> bool:
-        """Return if a sensor watches this room or zone."""
+        """Return if there is a sensor that can tell."""
         return self.count is not None
 
     async def async_added_to_hass(self) -> None:
@@ -75,7 +75,7 @@ class AreaEntity(Entity):
 
     @callback
     def _assign_area(self) -> None:
-        if self.area.is_zone and self.area.id in self.hub.to_assign:
+        if self.area.kind == "zone" and self.area.id in self.hub.to_assign:
             er.async_get(self.hass).async_update_entity(self.entity_id, area_id=self.area.area_id)
 
     @callback
@@ -101,7 +101,7 @@ def async_setup_areas(
     async_add_entities: AddConfigEntryEntitiesCallback,
     create: Callable[[Hub, Area], AreaEntity],
 ) -> None:
-    """Add an entity for every room and zone, now and whenever the plan changes."""
+    """Add an entity for every floor, room and zone, now and whenever the plan changes."""
     hub = entry.runtime_data
     known: set[str] = set()
 
@@ -124,7 +124,7 @@ def async_use_plan(hass: HomeAssistant, entry: PresenceProConfigEntry) -> None:
     for area in hub.areas.values():
         device = devices.async_get_or_create(config_entry_id=entry.entry_id, **_device(hub, area))
         # Only when the choice in the editor changed, so an area picked in Home Assistant itself stays.
-        if not area.is_zone and area.id in hub.to_assign:
+        if area.kind == "room" and area.id in hub.to_assign:
             devices.async_update_device(device.id, area_id=area.area_id)
     for item in er.async_entries_for_config_entry(entities, entry.entry_id):
         if item.unique_id.rpartition("-")[0] not in hub.areas:

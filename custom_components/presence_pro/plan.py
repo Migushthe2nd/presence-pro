@@ -119,9 +119,8 @@ def parse_plan(value: Any) -> Plan:
     """Check a plan from the editor or from a file. Raises vol.Invalid."""
     plan: Plan = _SCHEMA(value)
     floors = plan["floors"]
-    _unique((f["id"] for f in floors), "Floor")
-    # Rooms and zones become entities, so an id has to be unique over all floors.
-    _unique((a["id"] for f in floors for a in (*f["rooms"], *f["zones"])), "Room or zone")
+    # They become entities, so an id has to be unique over all floors.
+    _unique((a["id"] for f in floors for a in (f, *f["rooms"], *f["zones"])), "Floor, room or zone")
     _unique((s["id"] for f in floors for s in f["sensors"]), "Sensor")
     for floor in floors:
         for room in floor["rooms"]:
@@ -151,26 +150,3 @@ def room_of_zone(floor: dict[str, Any], zone: dict[str, Any]) -> dict[str, Any] 
         if inside > most:
             best, most = room, inside
     return best
-
-
-def from_app(value: Any) -> Plan:
-    """Convert a plan of the Presence Pro app (version 1), where every zone belonged to a slot on a sensor."""
-    if not isinstance(value, dict) or value.get("version") != 1 or not isinstance(value.get("floors"), list):
-        raise vol.Invalid("This is not a plan of the Presence Pro app")
-    floors = []
-    for old in value["floors"]:
-        floor = {**old, "zones": []}
-        for zone in old["zones"]:
-            # Entry zones are not needed any more. An exclusion without a sensor was a draft that did nothing.
-            if zone["type"] == "entry" or (zone["type"] == "exclusion" and not zone["sensorId"]):
-                continue
-            new = {key: zone[key] for key in ("id", "name", "type", "points")}
-            if zone["type"] == "exclusion":
-                # On the sensor an exclusion only counted for that sensor.
-                new["sensorIds"] = [zone["sensorId"]]
-            elif (room := room_of_zone(old, zone)) and room["name"].casefold() == zone["name"].strip().casefold():
-                # Every room has its own occupancy now, so a zone with the same name would be a duplicate.
-                continue
-            floor["zones"].append(new)
-        floors.append(floor)
-    return parse_plan({"version": VERSION, "floors": floors})

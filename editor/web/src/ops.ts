@@ -204,6 +204,32 @@ const mapRoomAndContents = (
 export const moveRoom = (floor: Floor, roomId: string, contents: RoomContents, delta: Pt): Floor =>
   mapRoomAndContents(floor, roomId, contents, (p) => ({ x: p.x + delta.x, y: p.y + delta.y }), 0);
 
+const BESIDE_MM = 1000;
+
+/**
+ * Add rooms that each have their own coordinates, side by side. How they fit together is for the user to say.
+ * A sensor hangs in one place, so when it is already on the plan the room comes without it and its zones.
+ */
+export const addBeside = (floor: Floor, rooms: Floor[], placed: Set<string>): Floor => {
+  const taken = new Set(placed);
+  return rooms.reduce((to, from) => {
+    const [room] = from.rooms;
+    const all = bounds(to.rooms.length > 0 ? to.rooms.flatMap((r) => r.points) : [{ x: -BESIDE_MM, y: 0 }]);
+    const own = bounds(room.points);
+    const everything = { furniture: new Set(from.furniture.map((f) => f.id)), sensors: new Set(from.sensors.map((s) => s.id)), zones: new Set(from.zones.map((z) => z.id)) };
+    const moved = moveRoom(from, room.id, everything, { x: all.maxX + BESIDE_MM - own.minX, y: all.minY - own.minY });
+    const known = moved.sensors.some((s) => taken.has(s.id));
+    moved.sensors.forEach((s) => taken.add(s.id));
+    return {
+      ...to,
+      rooms: [...to.rooms, ...moved.rooms],
+      furniture: [...to.furniture, ...moved.furniture],
+      sensors: known ? to.sensors : [...to.sensors, ...moved.sensors],
+      zones: known ? to.zones : [...to.zones, ...moved.zones],
+    };
+  }, floor);
+};
+
 export const rotateRoom = (floor: Floor, roomId: string, degrees: number): Floor => {
   const room = floor.rooms.find((r) => r.id === roomId);
   if (!room) return floor;

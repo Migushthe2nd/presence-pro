@@ -71,7 +71,7 @@ export const spansOf = (rows: Array<[number, string]> | undefined, end: number):
 
 export const openHistory = async (floor: Floor, hours = 24): Promise<void> => {
   const infos = sensorsOf(floor);
-  const ids = [...floor.rooms, ...floor.zones].flatMap((a) => liveStore.get().entities[`${a.id}-occupancy`] ?? []);
+  const ids = [floor, ...floor.rooms, ...floor.zones].flatMap((a) => liveStore.get().entities[`${a.id}-occupancy`] ?? []);
   positionIds = infos.flatMap((info) =>
     Object.entries(info.entities).flatMap(([key, id]) => (/^(target\d+(X|Y|Active)|installationAngle)$/.test(key) ? [id] : [])),
   );
@@ -147,7 +147,7 @@ setInterval(() => {
   else seek(at + 100 * speed);
 }, 100);
 
-/** People in a room or zone: at the chosen moment in the past, or live. Null when nobody can tell. */
+/** People on a floor or in a room or zone: at the chosen moment in the past, or live. Null when nobody can tell. */
 export const usePresence = (id: string): number | null => {
   const entityId = liveStore.use((s) => s.entities[`${id}-occupancy`]);
   // How many there were is not loaded, only whether someone was there.
