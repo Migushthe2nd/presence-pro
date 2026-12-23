@@ -1,0 +1,445 @@
+{
+  "id": "everything_presence_lite",
+  "label": "Everything Presence Lite",
+  "limits": {
+    "maxTargets": 3,
+    "maxRangeMeters": 6,
+    "fieldOfViewDegrees": 120
+  },
+  "entities": {
+    "presence": {
+      "template": "binary_sensor.${name}_occupancy",
+      "category": "sensor",
+      "subcategory": "presence",
+      "label": "Occupancy",
+      "required": true
+    },
+    "co2": {
+      "template": "sensor.${name}_co2",
+      "category": "sensor",
+      "subcategory": "environment",
+      "label": "CO2",
+      "required": false
+    },
+    "firmwareUpdate": {
+      "template": "update.${name}_everything_presence_lite_firmware",
+      "category": "sensor",
+      "subcategory": "firmware",
+      "label": "Firmware Update",
+      "required": false
+    },
+    "maxDistance": {
+      "template": "number.${name}_max_distance",
+      "category": "setting",
+      "group": "Detection",
+      "label": "Max Distance",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "cm",
+      "required": true
+    },
+    "occupancyOffDelay": {
+      "template": "number.${name}_occupancy_off_delay",
+      "category": "setting",
+      "group": "Detection",
+      "label": "Occupancy Off Delay",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "s",
+      "required": true
+    },
+    "installationAngle": {
+      "template": "number.${name}_installation_angle",
+      "category": "setting",
+      "group": "Installation",
+      "label": "Installation Angle",
+      "controlType": "number",
+      "min": -45,
+      "max": 45,
+      "step": 1,
+      "unit": "deg",
+      "description": "Turn the sensor on the map instead. This only matters for the zones stored on the sensor, and Presence Pro takes it into account.",
+      "required": false
+    },
+    "installationAngleVertical": {
+      "template": "number.${name}_installation_angle_vertical",
+      "category": "setting",
+      "group": "Installation",
+      "label": "Vertical angle",
+      "controlType": "number",
+      "required": false,
+      "description": "How far the sensor points down, for a sensor mounted high on the wall. Needs firmware 1.5.1 or newer."
+    },
+    "upsideDownMounting": {
+      "template": "switch.${name}_upside_down_mounting",
+      "category": "setting",
+      "group": "Installation",
+      "label": "Upside Down Mounting",
+      "controlType": "switch",
+      "description": "Enable if the device is mounted upside down.",
+      "required": false
+    },
+    "updateSpeed": {
+      "template": "select.${name}_update_speed",
+      "category": "setting",
+      "group": "Tracking",
+      "label": "Update Speed",
+      "controlType": "select",
+      "options": [
+        "Faster (0.1s)",
+        "Fast (0.2s)",
+        "Normal (0.3s)",
+        "Slow (0.4s)",
+        "Slower (0.5s)"
+      ],
+      "required": false
+    },
+    "trackingBehaviour": {
+      "template": "select.${name}_tracking_behaviour",
+      "category": "setting",
+      "group": "Tracking",
+      "label": "Tracking Behaviour",
+      "controlType": "select",
+      "options": [
+        "None",
+        "Targets Position",
+        "Above + Zone count",
+        "Above + Targets active",
+        "Above + Distance and Angle",
+        "Above + Speed and Resolution"
+      ],
+      "required": false
+    },
+    "entryExitEnabled": {
+      "template": "switch.${name}_entry_exit_enabled",
+      "category": "setting",
+      "group": "Entry/Exit Detection",
+      "label": "Entry/Exit Enabled",
+      "controlType": "switch",
+      "required": false
+    },
+    "exitThresholdPct": {
+      "template": "number.${name}_exit_threshold_pct",
+      "category": "setting",
+      "group": "Entry/Exit Detection",
+      "label": "Exit Threshold",
+      "controlType": "number",
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%",
+      "required": false
+    },
+    "assumePresentTimeout": {
+      "template": "number.${name}_assume_present_timeout",
+      "category": "setting",
+      "group": "Entry/Exit Detection",
+      "label": "Assume Present Timeout",
+      "controlType": "number",
+      "min": 0,
+      "max": 43200,
+      "step": 1,
+      "unit": "s",
+      "required": false
+    },
+    "assumedPresent": {
+      "template": "binary_sensor.${name}_assumed_present",
+      "category": "sensor",
+      "subcategory": "entryExit",
+      "label": "Assumed Present",
+      "required": false
+    },
+    "assumedPresentRemaining": {
+      "template": "sensor.${name}_assumed_present_remaining",
+      "category": "sensor",
+      "subcategory": "entryExit",
+      "label": "Assumed Present Remaining",
+      "required": false
+    },
+    "staleTargetReset": {
+      "template": "switch.${name}_stale_target_reset",
+      "category": "setting",
+      "group": "Advanced",
+      "label": "Stale Target Reset",
+      "controlType": "switch",
+      "required": false
+    },
+    "staleTargetResetTimeout": {
+      "template": "number.${name}_stale_target_reset_timeout",
+      "category": "setting",
+      "group": "Advanced",
+      "label": "Stale Target Reset Timeout",
+      "controlType": "number",
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "unit": "s",
+      "required": false
+    },
+    "polygonZonesEnabled": {
+      "template": "switch.${name}_polygon_zones",
+      "category": "setting",
+      "group": "Zones",
+      "label": "Polygon Zones",
+      "controlType": "switch",
+      "required": false
+    },
+    "zone1OffDelay": {
+      "template": "number.${name}_zone_1_occupancy_off_delay",
+      "category": "setting",
+      "group": "Zone Off Delays",
+      "label": "Zone 1 Off Delay",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "s",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "zone2OffDelay": {
+      "template": "number.${name}_zone_2_occupancy_off_delay",
+      "category": "setting",
+      "group": "Zone Off Delays",
+      "label": "Zone 2 Off Delay",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "s",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "zone3OffDelay": {
+      "template": "number.${name}_zone_3_occupancy_off_delay",
+      "category": "setting",
+      "group": "Zone Off Delays",
+      "label": "Zone 3 Off Delay",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "s",
+      "zoneIndex": 3,
+      "required": false
+    },
+    "zone4OffDelay": {
+      "template": "number.${name}_zone_4_occupancy_off_delay",
+      "category": "setting",
+      "group": "Zone Off Delays",
+      "label": "Zone 4 Off Delay",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "s",
+      "zoneIndex": 4,
+      "required": false
+    },
+    "polygonZone1": {
+      "template": "text.${name}_polygon_zone_1",
+      "category": "zone",
+      "zoneType": "polygon",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "polygonZone2": {
+      "template": "text.${name}_polygon_zone_2",
+      "category": "zone",
+      "zoneType": "polygon",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "polygonZone3": {
+      "template": "text.${name}_polygon_zone_3",
+      "category": "zone",
+      "zoneType": "polygon",
+      "zoneIndex": 3,
+      "required": false
+    },
+    "polygonZone4": {
+      "template": "text.${name}_polygon_zone_4",
+      "category": "zone",
+      "zoneType": "polygon",
+      "zoneIndex": 4,
+      "required": false
+    },
+    "polygonExclusion1": {
+      "template": "text.${name}_polygon_exclusion_1",
+      "category": "zone",
+      "zoneType": "polygonExclusion",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "polygonExclusion2": {
+      "template": "text.${name}_polygon_exclusion_2",
+      "category": "zone",
+      "zoneType": "polygonExclusion",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "polygonEntry1": {
+      "template": "text.${name}_polygon_entry_1",
+      "category": "zone",
+      "zoneType": "polygonEntry",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "polygonEntry2": {
+      "template": "text.${name}_polygon_entry_2",
+      "category": "zone",
+      "zoneType": "polygonEntry",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "target1X": {
+      "template": "sensor.${name}_target_1_x",
+      "category": "tracking",
+      "targetIndex": 1,
+      "property": "x",
+      "required": false
+    },
+    "target1Y": {
+      "template": "sensor.${name}_target_1_y",
+      "category": "tracking",
+      "targetIndex": 1,
+      "property": "y",
+      "required": false
+    },
+    "target1Active": {
+      "template": "binary_sensor.${name}_target_1_active",
+      "category": "tracking",
+      "targetIndex": 1,
+      "property": "active",
+      "required": false
+    },
+    "target2X": {
+      "template": "sensor.${name}_target_2_x",
+      "category": "tracking",
+      "targetIndex": 2,
+      "property": "x",
+      "required": false
+    },
+    "target2Y": {
+      "template": "sensor.${name}_target_2_y",
+      "category": "tracking",
+      "targetIndex": 2,
+      "property": "y",
+      "required": false
+    },
+    "target2Active": {
+      "template": "binary_sensor.${name}_target_2_active",
+      "category": "tracking",
+      "targetIndex": 2,
+      "property": "active",
+      "required": false
+    },
+    "target3X": {
+      "template": "sensor.${name}_target_3_x",
+      "category": "tracking",
+      "targetIndex": 3,
+      "property": "x",
+      "required": false
+    },
+    "target3Y": {
+      "template": "sensor.${name}_target_3_y",
+      "category": "tracking",
+      "targetIndex": 3,
+      "property": "y",
+      "required": false
+    },
+    "target3Active": {
+      "template": "binary_sensor.${name}_target_3_active",
+      "category": "tracking",
+      "targetIndex": 3,
+      "property": "active",
+      "required": false
+    },
+    "zone1Occupancy": {
+      "template": "binary_sensor.${name}_zone_1_occupancy",
+      "category": "sensor",
+      "subcategory": "zoneOccupancy",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "zone1TargetCount": {
+      "template": "sensor.${name}_zone_1_target_count",
+      "category": "sensor",
+      "subcategory": "zoneTargetCount",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "zone2Occupancy": {
+      "template": "binary_sensor.${name}_zone_2_occupancy",
+      "category": "sensor",
+      "subcategory": "zoneOccupancy",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "zone2TargetCount": {
+      "template": "sensor.${name}_zone_2_target_count",
+      "category": "sensor",
+      "subcategory": "zoneTargetCount",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "zone3Occupancy": {
+      "template": "binary_sensor.${name}_zone_3_occupancy",
+      "category": "sensor",
+      "subcategory": "zoneOccupancy",
+      "zoneIndex": 3,
+      "required": false
+    },
+    "zone3TargetCount": {
+      "template": "sensor.${name}_zone_3_target_count",
+      "category": "sensor",
+      "subcategory": "zoneTargetCount",
+      "zoneIndex": 3,
+      "required": false
+    },
+    "zone4Occupancy": {
+      "template": "binary_sensor.${name}_zone_4_occupancy",
+      "category": "sensor",
+      "subcategory": "zoneOccupancy",
+      "zoneIndex": 4,
+      "required": false
+    },
+    "zone4TargetCount": {
+      "template": "sensor.${name}_zone_4_target_count",
+      "category": "sensor",
+      "subcategory": "zoneTargetCount",
+      "zoneIndex": 4,
+      "required": false
+    },
+    "firmwareBle": {
+      "template": "select.${name}_bluetooth_proxy",
+      "category": "setting",
+      "group": "Firmware Info",
+      "label": "Bluetooth Proxy",
+      "controlType": "select",
+      "options": [
+        "Disabled",
+        "Enabled"
+      ],
+      "description": "Indicates if Bluetooth proxy is enabled in firmware build",
+      "required": false
+    },
+    "firmwareCo2": {
+      "template": "select.${name}_co2_sensor",
+      "category": "setting",
+      "group": "Firmware Info",
+      "label": "CO2 Sensor",
+      "controlType": "select",
+      "options": [
+        "Disabled",
+        "Enabled"
+      ],
+      "description": "Indicates if CO2 sensor is enabled in firmware build",
+      "required": false
+    }
+  }
+}

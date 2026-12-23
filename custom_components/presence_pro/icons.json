@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "sensor": {
+      "people": {
+        "default": "mdi:account-multiple"
+      }
+    }
+  }
+}

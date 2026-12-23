@@ -1,13 +1,58 @@
 # Presence Pro
 
-A Home Assistant app that puts all your [Everything Presence](https://github.com/EverythingSmartHome) sensors on one floor map: every room, any number of sensors, zones you can give to any sensor, and people from all sensors at once.
+One floor map for all your [Everything Presence](https://github.com/EverythingSmartHome) sensors in Home Assistant, and one device for every room.
 
-It is a rebuild of the [Everything Presence Zone Configurator](https://github.com/EverythingSmartHome/everything-presence-addons) around the idea in [issue 265](https://github.com/EverythingSmartHome/everything-presence-addons/issues/265). It is not made or supported by Everything Smart Home. The furniture drawings and sensor profiles come from the original project.
+Your sensors only have to report positions. Presence Pro follows people over the whole floor and works out who is where:
+
+- **Rooms are devices.** Each has occupancy, a people count and its own zones, however many sensors watch it.
+- **Sensors work together.** Two sensors that see the same person count as one person.
+- **Fewer ghosts.** Radars see through walls and show someone behind them in the wrong room. When another sensor sees the real person, the ghost is ignored.
+- **As many zones as you like**, of any shape. They live in Home Assistant and not on the sensors.
+
+The sensors stay devices of ESPHome, with their own settings, LED and firmware. Nothing on them has to change.
 
 ## Install
 
-1. In Home Assistant, open **Settings > Apps > App store**.
-2. Open the menu at the top right, choose **Repositories**, and add `https://github.com/Migushthe2nd/presence-pro`.
-3. Install **Presence Pro** and start it.
+1. In Home Assistant, open the Marketplace (HACS) and add `https://github.com/Migushthe2nd/presence-pro` as a custom repository of the type Integration.
+2. Download Presence Pro and restart Home Assistant.
+3. Go to **Settings > Devices & services > Add integration** and choose Presence Pro.
 
-It runs next to the Zone Configurator and can import your rooms from it. See the [documentation](presence-pro/DOCS.md).
+It needs Home Assistant 2026.10 or newer. Coming from the Presence Pro app? Its floor plan is copied when you add the integration. Zones that had the name of their room are left out, because every room has its own occupancy now.
+
+## Use
+
+Open **Presence Pro** in the sidebar.
+
+1. **Layout:** draw your rooms and doors, and put every sensor where it hangs. Doors matter: people can only change rooms quickly near one. To turn a sensor the right way, select it and choose **Turn it by standing somewhere**.
+2. **Zones:** draw a zone for a place inside a room, like a bed or a desk. An exclusion is an area where nobody is detected, for all sensors or for some.
+3. **Apply:** your drawing is saved as you go, but Home Assistant only uses it after you press Apply. It lists what will change, and warns when an automation still uses something you removed.
+
+**Live** shows people as they walk, and **History** what happened in the last 24 hours. The eye button can also show what each sensor reports by itself.
+
+### Good to know
+
+- A room is unavailable when none of the sensors in it work, so automations can tell that apart from nobody being there.
+- Rooms and zones stay occupied for a while after someone is lost, 15 seconds unless you change it. Someone who is seen walking away does not have to wait for that.
+- The people count is an estimate. Radars miss people who sit very still, and mix up people who stand close together.
+- Exclusions that are still stored on a sensor hide people from Presence Pro as well. Remove them there if a spot stays empty.
+
+## Where it comes from
+
+Presence Pro started as a rebuild of the [Everything Presence Zone Configurator](https://github.com/EverythingSmartHome/everything-presence-addons) around the idea in [issue 265](https://github.com/EverythingSmartHome/everything-presence-addons/issues/265). It is not made or supported by Everything Smart Home. The furniture drawings and sensor profiles come from the original project.
+
+## Development
+
+Needs [uv](https://docs.astral.sh/uv/), [Bun](https://bun.sh) and Docker.
+
+```sh
+uv run --python 3.14 --with-requirements tests/requirements.txt pytest
+cd editor && bun install && bun test && bun run typecheck
+bun run build     # writes custom_components/presence_pro/frontend, which is committed
+../dev/run.sh     # Home Assistant with a simulated home on http://localhost:8123 (dev / dev)
+```
+
+- `custom_components/presence_pro/tracker.py` follows people. It knows nothing about Home Assistant.
+- `hub.py` connects it to the sensors and the plan, `websocket.py` to the editor.
+- `editor/` is the page in the sidebar.
+- `dev/presence_sim/` simulates a home whose radars make the mistakes real ones make.
+- `presence-pro/` is the older version as a Home Assistant app, which wrote zones to the sensors.

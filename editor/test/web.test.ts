@@ -1,0 +1,349 @@
+import { beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { coverageOf, inPolygon, labelPoint, selfIntersects, toFloor } from '../shared/geometry';
+import { emptyFloor, parsePlan, type Floor, type Plan, type Room } from '../shared/plan';
+import type { SensorInfo, ServerMessage } from '../shared/protocol';
+import { setHass } from '../web/src/api';
+import { changesBetween } from '../web/src/changes';
+import { placeSensor } from '../web/src/create';
+import { connectLive, lengthMm, liveStore, targetsNow, targetsOf, type LiveState } from '../web/src/liveStore';
+import * as ops from '../web/src/ops';
+import { applyPlan, editFloor, keepMine, loadPlan, loadTheirs, planStore, saveNow, undo } from '../web/src/planStore';
+import { snap } from '../web/src/snap';
+
+const room = (over: Partial<Room> = {}): Room => ({
+  id: 'r1', name: 'Room', material: 'none', points: ops.rectangle({ x: 0, y: 0 }, { x: 4000, y: 3000 }),
+  doors: [{ id: 'd1', segment: 2, position: 0.25, width: 800, style: 'single', swing: 'in', hinge: 'left' }],
+  areaId: null, offDelay: 15, ...over,
+});
+const floor = (over: Partial<Floor> = {}): Floor => ({
+  ...emptyFloor('f', 'Home'),
+  rooms: [room()],
+  furniture: [
+    { id: 'in', typeId: 'desk', x: 1000, y: 1000, width: 100, depth: 100, rotation: 0, mirrored: false },
+    { id: 'out', typeId: 'desk', x: 9000, y: 1000, width: 100, depth: 100, rotation: 0, mirrored: false },
+  ],
+  sensors: [{ id: 's1', x: 0, y: 0, rotation: -45 }],
+  zones: [{ id: 'z1', name: 'Desk', type: 'regular', areaId: null, offDelay: 15, sensorIds: null, points: ops.rectangle({ x: 500, y: 500 }, { x: 1500, y: 1500 }) }],
+  ...over,
+});
+const info = (id = 's1', over: Partial<SensorInfo> = {}): SensorInfo => ({
+  id, name: id, area: null, model: '', firmware: null, fovDeg: 120, maxRangeMm: 6000, targets: 3, disabled: [], settings: [],
+  entities: { target1X: 'x1', target1Y: 'y1', target1Active: 'a1' }, ...over,
+});
+
+describe('rooms', () => {
+  test('a room moves with its furniture, sensor and zones', () => {
+    const outside = { ...floor().zones[0], id: 'z2', points: ops.rectangle({ x: 5000, y: 0 }, { x: 6000, y: 1000 }) };
+    const over = { ...floor().zones[0], id: 'z3', points: ops.rectangle({ x: 3000, y: 0 }, { x: 4500, y: 1000 }) };
+    const before = floor({ zones: [floor().zones[0], outside, over] });
+    const moved = ops.moveRoom(before, 'r1', ops.contentsOf(before, before.rooms[0]), { x: 250, y: -100 });
+    expect(moved.furniture.map((f) => f.x)).toEqual([1250, 9000]);
+    expect(moved.sensors[0]).toMatchObject({ x: 250, y: -100 });
+    expect(moved.zones.map((z) => z.points[0].x)).toEqual([750, 5000, 3250]);
+    expect(ops.rotateRoom(before, 'r1', 90).sensors[0].rotation).toBe(45);
+  });
+  test('a sensor on a shared wall belongs to the room it looks into', () => {
+    const f = floor({ rooms: [room({ points: ops.rectangle({ x: -4000, y: 0 }, { x: 0, y: 3000 }), id: 'left' }), room()] });
+    expect(ops.roomOfSensor(f, { ...f.sensors[0], x: 0, y: 1500, rotation: -90 })?.id).toBe('r1');
+    expect(ops.roomOfSensor(f, { ...f.sensors[0], x: 0, y: 1500, rotation: 90 })?.id).toBe('left');
+  });
+  test('doors stay in place when corners are added or removed', () => {
+    const r = room();
+    const before = ops.doorCentre(r, r.doors[0]);
+    const more = ops.reshapeRoom(r, ops.insertPoint(ops.insertPoint(r.points, 0, { x: 2000, y: 0 }), 3, { x: 3500, y: 3000 }));
+    expect(ops.doorCentre(more, more.doors[0]).x).toBeCloseTo(before.x);
+    const less = ops.reshapeRoom(more, ops.removePoint(more.points, 1));
+    expect(ops.doorCentre(less, less.doors[0])).toEqual(before);
+  });
+  test('a wall length keeps a rectangle rectangular', () => {
+    expect(ops.setWallLength(room().points, 0, 5000)).toEqual(ops.rectangle({ x: 0, y: 0 }, { x: 5000, y: 3000 }));
+    expect(ops.setWallLength(room().points, 3, 2000)).toEqual([{ x: 0, y: 1000 }, { x: 4000, y: 1000 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }]);
+  });
+  test('a wall only moves sideways', () => {
+    expect(ops.moveWall(room().points, 1, { x: 300, y: 999 })[1]).toEqual({ x: 4300, y: 0 });
+  });
+  test('a door slides to the nearest wall and never sticks out', () => {
+    const f = ops.placeDoor(floor(), { ...room().doors[0] }, { x: 3950, y: 20 }, 500)!;
+    expect(f.rooms[0].doors).toHaveLength(1);
+    expect(f.rooms[0].doors[0]).toMatchObject({ segment: 0, position: 0.9 });
+    expect(ops.placeDoor(floor(), room().doors[0], { x: 2000, y: 1500 }, 500)).toBeNull();
+  });
+});
+
+describe('sensors and zones', () => {
+  test('mounts on a wall looking into the room, and diagonally in a corner', () => {
+    expect(ops.mountSensor([room()], { x: 2000, y: 100 }, 400)).toEqual({ x: 2000, y: 0, rotation: 0 });
+    expect(ops.mountSensor([room()], { x: 3900, y: 1500 }, 400)).toMatchObject({ x: 4000, rotation: 90 });
+    expect(ops.mountSensor([room()], { x: 100, y: 100 }, 400)).toEqual({ x: 0, y: 0, rotation: -45 });
+    expect(ops.mountSensor([room({ points: [...room().points].reverse() })], { x: 2000, y: 100 }, 400)!.rotation).toBeCloseTo(0);
+    expect(ops.mountSensor([room()], { x: 2000, y: 1500 }, 400)).toBeNull();
+  });
+  test('a zone over a wall belongs to the room with most of it', () => {
+    const f = floor({ rooms: [room(), room({ id: 'r2', points: ops.rectangle({ x: 4000, y: 0 }, { x: 8000, y: 3000 }), doors: [] })] });
+    const zone = (x: number) => ({ ...f.zones[0], points: ops.rectangle({ x, y: 0 }, { x: x + 1000, y: 1000 }) });
+    expect(ops.roomOfZone(f, zone(3300))?.id).toBe('r1');
+    expect(ops.roomOfZone(f, zone(3700))?.id).toBe('r2');
+    expect(ops.roomOfZone(f, zone(9000))).toBeUndefined();
+    const inner = floor({ rooms: [room(), room({ id: 'small', points: ops.rectangle({ x: 0, y: 0 }, { x: 1500, y: 1500 }), doors: [] })] });
+    expect(ops.roomOfZone(inner, inner.zones[0])?.id).toBe('small');
+    expect(ops.roomOfSensor(inner, inner.sensors[0])?.id).toBe('small');
+  });
+  test('a sensor cannot be placed twice', () => {
+    planStore.set({ plan: { version: 2, floors: [floor()] } });
+    placeSensor(floor({ sensors: [] }), 's1', { x: 1000, y: 0 }, 400);
+    expect(planStore.get().plan!.floors[0].sensors).toHaveLength(1);
+  });
+  test('nothing is shown while there is no connection', () => {
+    const states = { x1: { state: '100' }, y1: { state: '900' }, a1: { state: 'on' } };
+    const live: LiveState = { ...liveStore.get(), online: true, sensors: [info()], states };
+    expect(targetsNow(floor().sensors, live)).toHaveLength(1);
+    expect(targetsNow(floor().sensors, { ...live, online: false })).toEqual([]);
+  });
+  test('reads positions in any unit and skips nobody', () => {
+    const states: Record<string, any> = { x1: { state: '1.5', unit: 'm' }, y1: { state: '200', unit: 'cm' }, a1: { state: 'on' } };
+    const people = () => targetsOf({ ...floor().sensors[0], rotation: 0 }, info(), 0, (id) => states[id]);
+    expect(people()[0].at).toEqual({ x: 1500, y: 2000 });
+    states.a1 = { state: 'off' };
+    expect(people()).toEqual([]);
+    states.a1 = { state: 'on' };
+    states.x1 = states.y1 = { state: '0', unit: 'mm' };
+    expect(people()).toEqual([]);
+    expect(lengthMm({ state: 'unknown' })).toBeNull();
+    expect(lengthMm({ state: '' })).toBeNull();
+  });
+});
+
+test('snapping lines up each direction on its own, else uses the grid', () => {
+  const s = snap([{ x: 1012, y: 333 }], { xs: [1000, 5000], ys: [900] }, 30, 50);
+  expect(s).toEqual({ delta: { x: -12, y: 17 }, x: 1000, y: null });
+});
+
+describe('geometry', () => {
+  test('rotation 0 looks down the page, 90 looks left, and the installation angle is undone', () => {
+    expect(toFloor({ x: 0, y: 0, rotation: 0 }, 0, { x: 0, y: 1000 })).toEqual({ x: 0, y: 1000 });
+    expect(toFloor({ x: 0, y: 0, rotation: 90 }, 0, { x: 0, y: 1000 }).x).toBeCloseTo(-1000);
+    expect(toFloor({ x: 1880, y: -1150, rotation: 45 }, -45, { x: -1000, y: 300 }).x).toBeCloseTo(880);
+  });
+  test('labels, crossing edges and coverage', () => {
+    const l = [{ x: 0, y: 0 }, { x: 3000, y: 0 }, { x: 3000, y: 300 }, { x: 300, y: 300 }, { x: 300, y: 3000 }, { x: 0, y: 3000 }];
+    expect(inPolygon(labelPoint(l), l)).toBe(true);
+    expect(selfIntersects(l)).toBe(false);
+    expect(selfIntersects([{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 10, y: 0 }, { x: 0, y: 10 }])).toBe(true);
+    const ahead = ops.rectangle({ x: -500, y: 1000 }, { x: 500, y: 2000 });
+    expect(coverageOf(ahead, { x: 0, y: 0, rotation: 0 }, 6000, 120)).toBe(1);
+    expect(coverageOf(ahead, { x: 0, y: 0, rotation: 180 }, 6000, 120)).toBe(0);
+  });
+});
+
+describe('a plan from a file', () => {
+  const plan = (): Plan => ({ version: 2, floors: [floor()] });
+  test('comes back the same, with defaults for what is missing', () => {
+    expect(parsePlan(JSON.parse(JSON.stringify(plan())))).toEqual(plan());
+    const bare = JSON.parse(JSON.stringify(plan()));
+    delete bare.floors[0].rooms[0].offDelay;
+    delete bare.floors[0].zones[0].sensorIds;
+    expect(parsePlan(bare)).toEqual(plan());
+  });
+  test('is refused when something is wrong', () => {
+    const broken = (change: (p: any) => void) => () => {
+      const p = JSON.parse(JSON.stringify(plan()));
+      change(p);
+      return parsePlan(p);
+    };
+    expect(broken((p) => (p.version = 1))).toThrow('must be 2');
+    expect(broken((p) => (p.floors[0].zones[0].id = 'r1'))).toThrow('twice');
+    expect(broken((p) => p.floors[0].rooms[0].points.splice(2))).toThrow('3 points');
+    expect(broken((p) => (p.floors[0].sensors[0].x = null))).toThrow('number');
+  });
+});
+
+describe('what Apply would change', () => {
+  const plan = (f: Floor): Plan => ({ version: 2, floors: [f] });
+  test('only things that matter to Home Assistant', () => {
+    const f = floor();
+    const cosmetic = { ...f, name: 'New', furniture: [], rooms: [{ ...f.rooms[0], material: 'tile', doors: [{ ...f.rooms[0].doors[0], swing: 'out' as const }] }] };
+    expect(changesBetween(plan(f), plan(cosmetic))).toEqual([]);
+  });
+  test('a new floor name matters for zones outside the rooms', () => {
+    const f = floor({ zones: [{ ...floor().zones[0], points: ops.rectangle({ x: 9000, y: 0 }, { x: 9900, y: 900 }) }] });
+    expect(changesBetween(plan(f), plan({ ...f, name: 'New' })).map((c) => [c.name, ...c.how])).toEqual([['Desk', 'floor name']]);
+  });
+  test('names what is new, different and gone', () => {
+    const f = floor();
+    const next = floor({
+      rooms: [{ ...f.rooms[0], name: 'Lounge', areaId: 'a' }],
+      zones: [{ ...f.zones[0], id: 'z9', type: 'exclusion' }],
+      sensors: [{ ...f.sensors[0], rotation: 0 }],
+    });
+    expect(changesBetween(plan(f), plan(next)).map((c) => [c.what, c.kind, c.name, ...c.how])).toEqual([
+      ['change', 'room', 'Lounge', 'name', 'area'],
+      ['add', 'exclusion', 'Desk'],
+      ['change', 'sensor', null, 'direction'],
+      ['remove', 'zone', 'Desk'],
+    ]);
+  });
+});
+
+describe('with Home Assistant', () => {
+  /** What the integration does, as far as the editor can tell. */
+  const server = { plan: { version: 2, floors: [floor()] } as Plan, applied: { version: 2, floors: [floor()] } as Plan, revision: 3, down: false };
+  let send: (message: ServerMessage) => void;
+  const listeners: Record<string, () => void> = {};
+  const answer = (m: any): unknown => {
+    if (server.down) throw 3;
+    switch (m.type) {
+      case 'presence_pro/plan/get':
+        return { plan: server.plan, applied: server.applied, revision: server.revision };
+      case 'presence_pro/plan/save':
+        if (m.revision !== server.revision) throw { code: 'conflict', message: 'The plan was changed in another window' };
+        server.plan = m.plan;
+        return { revision: ++server.revision };
+      case 'presence_pro/plan/apply':
+        if (m.revision !== server.revision) throw { code: 'conflict', message: 'The plan was changed in another window' };
+        server.applied = server.plan;
+        return null;
+      default:
+        throw { code: 'unknown_command' };
+    }
+  };
+  beforeAll(() =>
+    setHass({
+      states: {},
+      connection: {
+        sendMessagePromise: async <T,>(m: Record<string, unknown>) => answer(m) as T,
+        subscribeMessage: async <T,>(callback: (message: T) => void) => {
+          send = callback as unknown as typeof send;
+          return async () => {};
+        },
+        addEventListener: (event, callback) => (listeners[event] = callback),
+      },
+    }),
+  );
+  const kept = new Map<string, string>();
+  beforeEach(async () => {
+    globalThis.localStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) } as unknown as Storage;
+    kept.clear();
+    server.down = false;
+    await loadPlan();
+  });
+  const rename = (name: string) => editFloor('f', (f) => ops.updateRoom(f, 'r1', (r) => ({ ...r, name })));
+
+  test('saves, and applies what is on the screen', async () => {
+    rename('Study');
+    await applyPlan();
+    expect(server.applied.floors[0].rooms[0].name).toBe('Study');
+    expect(planStore.get().applied).toBe(planStore.get().plan);
+    undo();
+    await saveNow();
+    expect(server.plan.floors[0].rooms[0].name).toBe('Room');
+    expect(server.applied.floors[0].rooms[0].name).toBe('Study');
+  });
+  test('two windows: one has to choose', async () => {
+    server.revision++;
+    rename('Mine');
+    await saveNow();
+    expect(planStore.get().save).toBe('conflict');
+    await expect(applyPlan()).rejects.toThrow('another window');
+    await keepMine();
+    expect(planStore.get().save).toBe('saved');
+    expect(server.plan.floors[0].rooms[0].name).toBe('Mine');
+  });
+  test('a lost connection is not a conflict, and nothing is applied', async () => {
+    server.down = true;
+    rename('Offline');
+    await expect(applyPlan()).rejects.toThrow('connection');
+    expect(planStore.get().save).toBe('failed');
+    server.down = false;
+    await saveNow();
+    expect(server.plan.floors[0].rooms[0].name).toBe('Offline');
+  });
+  test('Apply after another window changed the plan asks which one to keep', async () => {
+    server.plan = { version: 2, floors: [floor({ name: 'Theirs' })] };
+    server.revision++;
+    await expect(applyPlan()).rejects.toThrow('another window');
+    expect(planStore.get().save).toBe('conflict');
+    await loadTheirs();
+    expect(planStore.get()).toMatchObject({ save: 'saved', plan: { floors: [{ name: 'Theirs' }] } });
+    server.revision++;
+    await expect(applyPlan()).rejects.toThrow('another window');
+    await keepMine();
+    expect(planStore.get().save).toBe('saved');
+  });
+  test('undoing an edit that could not be saved clears the warning', async () => {
+    server.down = true;
+    rename('Never');
+    await saveNow();
+    expect(planStore.get().save).toBe('failed');
+    undo();
+    await saveNow();
+    expect(planStore.get().save).toBe('saved');
+  });
+  test('what could not be saved survives a rebuilt page', async () => {
+    server.down = true;
+    rename('Kept');
+    await saveNow();
+    server.down = false;
+    // A new page only has what the server and the browser stored.
+    await loadPlan();
+    expect(planStore.get().plan!.floors[0].rooms[0].name).toBe('Kept');
+    await saveNow();
+    expect(server.plan.floors[0].rooms[0].name).toBe('Kept');
+    expect(kept.size).toBe(0);
+    // Changed by another window meanwhile: ask.
+    server.down = true;
+    rename('Mine');
+    await saveNow();
+    server.down = false;
+    server.revision++;
+    await loadPlan();
+    expect(planStore.get()).toMatchObject({ save: 'conflict', plan: { floors: [{ rooms: [{ name: 'Mine' }] }] } });
+    await loadTheirs();
+    expect(planStore.get()).toMatchObject({ save: 'saved', plan: { floors: [{ rooms: [{ name: 'Kept' }] }] } });
+  });
+  test('the last save is sent before the page is gone', () => {
+    const before = server.revision;
+    rename('Last');
+    void saveNow();
+    expect(server.revision).toBe(before + 1);
+  });
+  test('follows live messages and an Apply in another window', async () => {
+    const first: ServerMessage = { type: 'init', sensors: [info()], states: {}, live: { people: [], ghosts: [], areas: {} }, entities: {} };
+    await connectLive();
+    send({ type: 'init', sensors: [info()], states: { x1: { state: '1' }, y1: { state: '2' } }, live: { people: [], ghosts: [], areas: { r1: 1 } }, entities: {} });
+    send({ type: 'states', states: { x1: { state: '5' }, y1: null } });
+    expect(liveStore.get()).toMatchObject({ online: true, states: { x1: { state: '5' } }, tracking: { areas: { r1: 1 } } });
+    expect(liveStore.get().states.y1).toBeUndefined();
+    const other: Plan = { version: 2, floors: [floor({ rooms: [] })] };
+    send({ type: 'applied', plan: other });
+    expect(planStore.get().applied).toBe(other);
+    const old = send;
+    listeners.disconnected();
+    expect(liveStore.get().online).toBe(false);
+    // Back after a restart: it subscribes again, also when another window changed the plan meanwhile.
+    server.plan = { version: 2, floors: [floor({ name: 'Elsewhere' })] };
+    server.revision++;
+    listeners.ready();
+    await Bun.sleep(5);
+    expect(send).not.toBe(old);
+    old({ ...first, entities: { old: 'x' } });
+    expect(liveStore.get().online).toBe(false);
+    send(first);
+    expect(liveStore.get().online).toBe(true);
+    // The integration was reloaded.
+    const reloaded = send;
+    send({ type: 'stopped' });
+    expect(liveStore.get().online).toBe(false);
+    await Bun.sleep(5);
+    expect(send).not.toBe(reloaded);
+    expect(planStore.get().plan!.floors[0].name).toBe('Elsewhere');
+  });
+});
+
+test('on a wall shared by two rooms, the side you click on counts', () => {
+  const a = room({ id: 'a', points: ops.rectangle({ x: 0, y: 0 }, { x: 4000, y: 3000 }) });
+  const b = room({ id: 'b', points: ops.rectangle({ x: 4000, y: 0 }, { x: 8000, y: 3000 }), doors: [{ ...room().doors[0], id: 'd2', segment: 3 }] });
+  expect(ops.mountSensor([a, b], { x: 4100, y: 1500 }, 400)?.rotation).toBeCloseTo(-90);
+  expect(ops.mountSensor([a, b], { x: 3900, y: 1500 }, 400)?.rotation).toBeCloseTo(90);
+  const moved = ops.placeDoor(floor({ rooms: [a, b] }), b.doors[0], { x: 3900, y: 1000 }, 500)!;
+  expect(moved.rooms.map((r) => r.doors.map((d) => d.id))).toEqual([['d1'], ['d2']]);
+});

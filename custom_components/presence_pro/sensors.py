@@ -1,0 +1,192 @@
+"""Finds the radar sensors in Home Assistant."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE, UnitOfLength
+from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+from homeassistant.util.unit_conversion import DistanceConverter
+
+from .geometry import Pt
+
+CONTROLS = ("number", "switch", "select", "light", "button")
+
+
+def load_profiles() -> list[dict[str, Any]]:
+    """Read what every supported model offers. Blocking."""
+    return [json.loads(p.read_text("utf-8")) for p in sorted((Path(__file__).parent / "profiles").glob("*.json"))]
+
+
+def _slug(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
+
+
+def _unique_id_tail(unique_id: str) -> str:
+    """ESPHome uses "<mac>-<type>-<object_id>", and "<mac>/<device>/<type>/<name>" in newer versions."""
+    return _slug(unique_id.rsplit("/", 1)[1] if "/" in unique_id else re.sub(r"^[^-]*-[^-]*-", "", unique_id))
+
+
+def _is_used(key: str, definition: dict[str, Any]) -> bool:
+    match definition["category"]:
+        case "tracking":
+            return definition.get("property") in ("x", "y", "active")
+        case "setting":
+            return not (definition.get("group") or "").startswith("Firmware")
+        case "zone":
+            return False
+    return key == "presence"
+
+
+@dataclass(frozen=True)
+class Sensor:
+    """A device that reports where people are."""
+
+    id: str
+    name: str
+    area: str | None
+    model: str
+    firmware: str | None
+    fov: float
+    range: float
+    targets: int
+    entities: dict[str, str]
+    disabled: list[str]
+    settings: list[dict[str, Any]]
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return what the editor needs."""
+        return {
+            "id": self.id,
+            "name": self.name,
+            "area": self.area,
+            "model": self.model,
+            "firmware": self.firmware,
+            "fovDeg": self.fov,
+            "maxRangeMm": self.range,
+            "targets": self.targets,
+            "entities": self.entities,
+            "disabled": self.disabled,
+            "settings": self.settings,
+        }
+
+
+def _match(profile: dict[str, Any], entries: list[er.RegistryEntry]) -> tuple[dict[str, str], list[str]]:
+    # Names from the firmware stay the same when someone renames an entity.
+    by_name: dict[str, er.RegistryEntry] = {}
+    for entry in entries:
+        by_name[f"{entry.domain}.{_unique_id_tail(entry.unique_id)}"] = entry
+        if entry.original_name:
+            by_name[f"{entry.domain}.{_slug(entry.original_name)}"] = entry
+    entities: dict[str, str] = {}
+    disabled: list[str] = []
+    for key, definition in profile["entities"].items():
+        if not _is_used(key, definition):
+            continue
+        if entry := by_name.get(definition["template"].replace("${name}_", "")):
+            if entry.disabled_by:
+                disabled.append(key)
+            else:
+                entities[key] = entry.entity_id
+    return entities, disabled
+
+
+@callback
+def find_sensors(hass: HomeAssistant, profiles: list[dict[str, Any]]) -> dict[str, Sensor]:
+    """Return the sensors by device id.
+
+    They are recognised by what they offer (target positions) and not by brand, so self-built boards work too.
+    """
+    entity_registry, areas = er.async_get(hass), ar.async_get(hass)
+    found: dict[str, Sensor] = {}
+    for device in list(dr.async_get(hass).devices):
+        if device.disabled_by:
+            continue
+        entries = er.async_entries_for_device(entity_registry, device.id, include_disabled_entities=True)
+        # Cheap test first: most devices are something else.
+        if not any(e.domain == "sensor" and "arget" in f"{e.original_name}{e.unique_id}" for e in entries):
+            continue
+        matches = [(profile, *_match(profile, entries)) for profile in profiles]
+        matches = [m for m in matches if "target1X" in m[1] and "target1Y" in m[1]]
+        if not matches:
+            continue
+        profile, entities, disabled = max(matches, key=lambda m: len(m[1]))
+        limits = profile["limits"]
+        area = areas.async_get_area(device.area_id) if device.area_id else None
+        found[device.id] = Sensor(
+            id=device.id,
+            name=device.name_by_user or device.name or "Sensor",
+            area=area.name if area else None,
+            model=device.model or profile["label"],
+            firmware=device.sw_version,
+            fov=limits.get("fieldOfViewDegrees", 120),
+            range=limits.get("maxRangeMeters", 6) * 1000,
+            targets=limits.get("maxTargets", 3),
+            entities=entities,
+            disabled=disabled,
+            settings=[
+                {
+                    "key": key,
+                    "label": d.get("label", key),
+                    "group": d.get("group", "Other"),
+                    "control": d["controlType"],
+                    "description": d.get("description"),
+                }
+                for key, d in profile["entities"].items()
+                if d["category"] == "setting" and key in entities and d.get("controlType") in CONTROLS
+            ],
+        )
+    return found
+
+
+def _number(state: State | None) -> float | None:
+    try:
+        return float(state.state) if state else None
+    except ValueError:
+        return None
+
+
+def _millimetres(state: State | None) -> float | None:
+    """Return a length in millimetres, whatever unit someone chose for the entity."""
+    if state is None or (value := _number(state)) is None:
+        return None
+    unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+    if unit not in DistanceConverter.VALID_UNITS:
+        return value
+    return DistanceConverter.convert(value, unit, UnitOfLength.MILLIMETERS)
+
+
+@callback
+def installation_angle(hass: HomeAssistant, sensor: Sensor) -> float | None:
+    """Return how far the firmware turns its coordinates, or None when nobody can tell."""
+    if entity_id := sensor.entities.get("installationAngle"):
+        return _number(hass.states.get(entity_id))
+    return None if "installationAngle" in sensor.disabled else 0
+
+
+@callback
+def is_online(hass: HomeAssistant, sensor: Sensor) -> bool:
+    """Tell if a sensor reports anything right now."""
+    state = hass.states.get(sensor.entities.get("presence") or sensor.entities["target1X"])
+    return state is not None and state.state != STATE_UNAVAILABLE and installation_angle(hass, sensor) is not None
+
+
+@callback
+def targets(hass: HomeAssistant, sensor: Sensor) -> list[tuple[int, Pt]]:
+    """Return the number and position of every target, in the coordinates of the sensor."""
+    result: list[tuple[int, Pt]] = []
+    for n in range(1, sensor.targets + 1):
+        ids = [sensor.entities.get(f"target{n}{part}") for part in ("X", "Y", "Active")]
+        x, y = (_millimetres(hass.states.get(i)) if i else None for i in ids[:2])
+        # The firmware reports 0, 0 for nobody.
+        if x is None or y is None or (x == 0 and y == 0):
+            continue
+        if ids[2] and (active := hass.states.get(ids[2])) and active.state == "off":
+            continue
+        result.append((n, (x, y)))
+    return result

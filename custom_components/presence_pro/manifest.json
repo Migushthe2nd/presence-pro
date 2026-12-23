@@ -1,0 +1,14 @@
+{
+  "domain": "presence_pro",
+  "name": "Presence Pro",
+  "after_dependencies": ["esphome", "recorder"],
+  "codeowners": ["@Migushthe2nd"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/Migushthe2nd/presence-pro",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/Migushthe2nd/presence-pro/issues",
+  "single_config_entry": true,
+  "version": "2.0.0"
+}

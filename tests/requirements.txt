@@ -1,0 +1,4 @@
+pytest-homeassistant-custom-component==0.13.375
+# Newer ones no longer have what the test plugin patches.
+habluetooth==7.1.2
+home-assistant-frontend==20260930.5
