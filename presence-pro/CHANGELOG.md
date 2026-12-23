@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- The panel of a room, door, piece of furniture, sensor or zone has a Back button to the overview.
+
 ## 1.0.1
 
 - The message after an import now says to click a room before dragging it.

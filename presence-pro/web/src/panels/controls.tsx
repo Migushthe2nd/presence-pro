@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { deselect } from '../ui';
 
 const ICONS = {
   cursor: 'M5 3l14 8-6 1.5L10 19z',
@@ -22,6 +23,7 @@ const ICONS = {
   exclude: 'M5 5h14v14H5zM5 19L19 5',
   entry: 'M4 20h16M7 20V5h10v15M13 12h.01',
   view: 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  back: 'M19 12H5M11 6l-6 6 6 6',
   up: 'M12 19V5M6 11l6-6 6 6',
   down: 'M12 5v14M6 13l6 6 6-6',
 } as const;
@@ -40,6 +42,21 @@ export const IconButton = ({ icon, label, onClick, active, disabled }: {
     <Icon name={icon} />
   </button>
 );
+
+/** First thing in every panel about one selected item: back to the overview of this mode. */
+export const Back = () => {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // The panel keeps the scroll position of the list the item was picked from.
+    ref.current!.parentElement!.scrollTop = 0;
+  }, []);
+  return (
+    <button ref={ref} type="button" className="back" onClick={deselect}>
+      <Icon name="back" />
+      Back
+    </button>
+  );
+};
 
 /** Text that is saved when you leave the field or press Enter, so half-typed values never reach the plan. */
 export const TextField = ({ label, value, onSave, autoFocus }: { label: string; value: string; onSave: (value: string) => void; autoFocus?: boolean }) => {

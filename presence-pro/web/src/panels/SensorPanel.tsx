@@ -7,7 +7,7 @@ import { isOffline, lacksAngle, liveStore, useEntity, useSensorInfo } from '../l
 import { poseSensor, removeSensor, updateSensor } from '../ops';
 import { editFloor } from '../planStore';
 import { deselect, notify, setTool } from '../ui';
-import { NumberField, Section, SelectField, Toggle } from './controls';
+import { Back, NumberField, Section, SelectField, Toggle } from './controls';
 
 const Setting = ({ info, setting, offline }: { info: SensorInfo; setting: SensorSetting; offline: boolean }) => {
   const entity = useEntity(info.entities[setting.key]);
@@ -100,6 +100,7 @@ export const SensorPanel = ({ floor, sensor, canMove }: { floor: Floor; sensor: 
   };
   return (
     <>
+      <Back />
       <h2>{info?.name ?? 'Unknown sensor'}</h2>
       <p className="hint">
         {info ? [info.model, info.firmware && `firmware ${info.firmware}`, info.area].filter(Boolean).join(', ') : 'Home Assistant no longer has this sensor.'}

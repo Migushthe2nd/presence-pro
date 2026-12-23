@@ -9,7 +9,7 @@ import { isOffline, liveStore, rangeMm, useEntity } from '../liveStore';
 import * as ops from '../ops';
 import { editFloor, planStore } from '../planStore';
 import { notify, select, sensorColor, uiStore } from '../ui';
-import { NumberField, Section, SelectField, TextField } from './controls';
+import { Back, NumberField, Section, SelectField, TextField } from './controls';
 import { CornerButton } from './LayoutPanel';
 import { SensorPanel } from './SensorPanel';
 
@@ -85,6 +85,7 @@ const ZonePanel = ({ floor, zone, isNew }: { floor: Floor; zone: Zone; isNew: bo
 
   return (
     <>
+      <Back />
       <TextField key={zone.id} label="Zone name" value={zone.name} autoFocus={isNew} onSave={(name) => edit({ name })} />
       <SelectField label="Kind" value={zone.type} options={ZONE_TYPES.map((t) => ({ value: t, label: ops.zoneTypeLabel(t) }))} onChange={(type) => (zone.sensorId ? assign(zone.sensorId, type) : edit({ type }))} />
       <p className="hint">{TYPE_HELP[zone.type]}</p>

@@ -8,7 +8,7 @@ import { MATERIALS } from '../materials';
 import * as ops from '../ops';
 import { editFloor, planStore } from '../planStore';
 import { select, setTool, uiStore, type Selection } from '../ui';
-import { NumberField, Section, SelectField, TextField } from './controls';
+import { Back, NumberField, Section, SelectField, TextField } from './controls';
 import { SensorPanel } from './SensorPanel';
 
 const Remove = ({ floor, selection, label }: { floor: Floor; selection: Selection; label: string }) => (
@@ -39,6 +39,7 @@ const RoomPanel = ({ floor, room }: { floor: Floor; room: Room }) => {
   const edit = (change: (room: Room) => Room) => editFloor(floor.id, (f) => ops.updateRoom(f, room.id, change));
   return (
     <>
+      <Back />
       <TextField label="Room name" value={room.name} onSave={(name) => edit((r) => ({ ...r, name }))} />
       <p className="hint">
         {(Math.abs(signedArea(room.points)) / 1e6).toFixed(1)} m². Drag the room to move it with everything in it. Drag corners and walls to change its shape; drag the small dot on a wall to add a corner, or click a corner to remove it.
@@ -76,6 +77,7 @@ const DoorPanel = ({ floor, door, room }: { floor: Floor; door: Door; room: Room
   const swings = door.style === 'single' || door.style === 'double';
   return (
     <>
+      <Back />
       <h2>Door</h2>
       <p className="hint">In {room.name}. Drag it along a wall, or onto another one.</p>
       <SelectField
@@ -111,6 +113,7 @@ const FurniturePanel = ({ floor, item }: { floor: Floor; item: Furniture }) => {
   const edit = (change: Partial<Furniture>) => editFloor(floor.id, (f) => ops.updateFurniture(f, item.id, change));
   return (
     <>
+      <Back />
       <h2>{furnitureLabel(item.typeId)}</h2>
       <div className="row">
         <NumberField label="Width" value={item.width / 10} unit="cm" min={10} max={1000} onSave={(cm) => edit({ width: cm * 10 })} />
