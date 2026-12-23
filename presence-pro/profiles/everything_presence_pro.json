@@ -1,0 +1,725 @@
+{
+  "id": "everything_presence_pro",
+  "label": "Everything Presence Pro",
+  "limits": {
+    "maxTargets": 3,
+    "maxRangeMeters": 6,
+    "fieldOfViewDegrees": 120
+  },
+  "entities": {
+    "presence": {
+      "template": "binary_sensor.${name}_occupancy",
+      "category": "sensor",
+      "subcategory": "presence",
+      "label": "Occupancy",
+      "required": true
+    },
+    "co2": {
+      "template": "sensor.${name}_co2",
+      "category": "sensor",
+      "subcategory": "environment",
+      "label": "CO2",
+      "required": false
+    },
+    "firmwareUpdate": {
+      "template": "update.${name}_firmware_update",
+      "category": "sensor",
+      "subcategory": "firmware",
+      "label": "Firmware Update",
+      "required": false
+    },
+    "maxDistance": {
+      "template": "number.${name}_tracking_detection_range",
+      "category": "setting",
+      "group": "Tracking Radar",
+      "label": "Tracking Detection Range",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "cm",
+      "required": true
+    },
+    "occupancyOffDelay": {
+      "template": "number.${name}_tracking_presence_timeout",
+      "category": "setting",
+      "group": "Tracking Radar",
+      "label": "Tracking Presence Timeout",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "s",
+      "required": true
+    },
+    "installationAngle": {
+      "template": "number.${name}_tracking_sensor_angle",
+      "category": "setting",
+      "group": "Tracking Radar",
+      "label": "Tracking Sensor Angle",
+      "controlType": "number",
+      "min": -45,
+      "max": 45,
+      "step": 1,
+      "unit": "deg",
+      "description": "Turn the sensor on the map instead. This only matters for the zones stored on the sensor, and Presence Pro takes it into account.",
+      "required": false
+    },
+    "upsideDownMounting": {
+      "template": "switch.${name}_upside_down_mounting",
+      "category": "setting",
+      "group": "Tracking Radar",
+      "label": "Upside Down Mounting",
+      "controlType": "switch",
+      "description": "Enable if the device is mounted upside down.",
+      "required": false
+    },
+    "updateSpeed": {
+      "template": "select.${name}_update_speed",
+      "category": "setting",
+      "group": "Tracking Radar",
+      "label": "Update Speed",
+      "controlType": "select",
+      "options": [
+        "Faster (0.1s)",
+        "Fast (0.2s)",
+        "Normal (0.3s)",
+        "Slow (0.4s)",
+        "Slower (0.5s)"
+      ],
+      "required": false
+    },
+    "targetUpdateRate": {
+      "template": "select.${name}_target_update_rate",
+      "category": "setting",
+      "group": "Tracking Radar",
+      "label": "Target Update Rate",
+      "controlType": "select",
+      "options": [
+        "Every update",
+        "Every 2 updates",
+        "Every 3 updates",
+        "Every 5 updates",
+        "Every 10 updates",
+        "Every 20 updates"
+      ],
+      "required": false
+    },
+    "trackingBehaviour": {
+      "template": "select.${name}_target_tracking_detail",
+      "category": "setting",
+      "group": "Tracking Radar",
+      "label": "Target Tracking Detail",
+      "controlType": "select",
+      "options": [
+        "None",
+        "Targets Position",
+        "Above + Zone count",
+        "Above + Targets active",
+        "Above + Distance and Angle",
+        "Above + Speed and Resolution"
+      ],
+      "required": false
+    },
+    "assumedPresenceEnabled": {
+      "template": "switch.${name}_enable_assumed_presence",
+      "category": "setting",
+      "group": "Entry/Exit Detection",
+      "label": "Enable Assumed Presence",
+      "controlType": "switch",
+      "required": false
+    },
+    "assumePresentTimeout": {
+      "template": "number.${name}_assume_present_timeout",
+      "category": "setting",
+      "group": "Entry/Exit Detection",
+      "label": "Assume Present Timeout",
+      "controlType": "number",
+      "min": 0,
+      "max": 43200,
+      "step": 1,
+      "unit": "s",
+      "required": false
+    },
+    "assumedPresent": {
+      "template": "binary_sensor.${name}_assumed_present",
+      "category": "sensor",
+      "subcategory": "entryExit",
+      "label": "Assumed Present",
+      "required": false
+    },
+    "assumedPresentRemaining": {
+      "template": "sensor.${name}_assumed_present_remaining",
+      "category": "sensor",
+      "subcategory": "entryExit",
+      "label": "Assumed Present Remaining",
+      "required": false
+    },
+    "polygonEntry1": {
+      "template": "text.${name}_polygon_entry_1",
+      "category": "zone",
+      "zoneType": "polygonEntry",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "polygonEntry2": {
+      "template": "text.${name}_polygon_entry_2",
+      "category": "zone",
+      "zoneType": "polygonEntry",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "ld2450Bluetooth": {
+      "template": "switch.${name}_ld2450_bluetooth",
+      "category": "setting",
+      "group": "Tracking Radar",
+      "label": "LD2450 Bluetooth",
+      "controlType": "switch",
+      "required": false
+    },
+    "staleTargetReset": {
+      "template": "switch.${name}_auto_clear_stuck_targets",
+      "category": "setting",
+      "group": "Tracking Radar",
+      "label": "Auto-Clear Stuck Targets",
+      "controlType": "switch",
+      "required": false
+    },
+    "staleTargetResetTimeout": {
+      "template": "number.${name}_stuck_target_timeout",
+      "category": "setting",
+      "group": "Tracking Radar",
+      "label": "Stuck Target Timeout",
+      "controlType": "number",
+      "min": 1,
+      "max": 60,
+      "step": 1,
+      "unit": "s",
+      "required": false
+    },
+    "polygonZone1": {
+      "template": "text.${name}_polygon_zone_1",
+      "category": "zone",
+      "zoneType": "polygon",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "polygonZone2": {
+      "template": "text.${name}_polygon_zone_2",
+      "category": "zone",
+      "zoneType": "polygon",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "polygonZone3": {
+      "template": "text.${name}_polygon_zone_3",
+      "category": "zone",
+      "zoneType": "polygon",
+      "zoneIndex": 3,
+      "required": false
+    },
+    "polygonZone4": {
+      "template": "text.${name}_polygon_zone_4",
+      "category": "zone",
+      "zoneType": "polygon",
+      "zoneIndex": 4,
+      "required": false
+    },
+    "polygonExclusion1": {
+      "template": "text.${name}_polygon_exclusion_1",
+      "category": "zone",
+      "zoneType": "polygonExclusion",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "polygonExclusion2": {
+      "template": "text.${name}_polygon_exclusion_2",
+      "category": "zone",
+      "zoneType": "polygonExclusion",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "zone1OffDelay": {
+      "template": "number.${name}_zone_1_timeout",
+      "category": "setting",
+      "group": "Tracking Zones",
+      "label": "Zone 1 Timeout",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "s",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "zone2OffDelay": {
+      "template": "number.${name}_zone_2_timeout",
+      "category": "setting",
+      "group": "Tracking Zones",
+      "label": "Zone 2 Timeout",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "s",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "zone3OffDelay": {
+      "template": "number.${name}_zone_3_timeout",
+      "category": "setting",
+      "group": "Tracking Zones",
+      "label": "Zone 3 Timeout",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "s",
+      "zoneIndex": 3,
+      "required": false
+    },
+    "zone4OffDelay": {
+      "template": "number.${name}_zone_4_timeout",
+      "category": "setting",
+      "group": "Tracking Zones",
+      "label": "Zone 4 Timeout",
+      "controlType": "number",
+      "min": 0,
+      "max": 600,
+      "step": 1,
+      "unit": "s",
+      "zoneIndex": 4,
+      "required": false
+    },
+    "staticPresenceSensorEnable": {
+      "template": "switch.${name}_static_presence_sensor_enable",
+      "category": "setting",
+      "group": "Static Presence Radar",
+      "label": "Static Presence Sensor Enable",
+      "controlType": "switch",
+      "required": false
+    },
+    "staticPresenceLed": {
+      "template": "light.${name}_static_presence_led",
+      "category": "setting",
+      "group": "Static Presence Radar",
+      "label": "Static Presence LED",
+      "controlType": "light",
+      "required": false
+    },
+    "staticPresenceMinRange": {
+      "template": "number.${name}_static_presence_min_range",
+      "category": "setting",
+      "group": "Static Presence Range",
+      "label": "Static Presence Min Range",
+      "controlType": "number",
+      "min": 0.6,
+      "max": 25,
+      "step": 0.1,
+      "unit": "m",
+      "description": "Staged value. Use Apply Static Range Settings to commit changes to the SEN0609 sensor.",
+      "required": false
+    },
+    "staticPresenceMaxRange": {
+      "template": "number.${name}_static_presence_max_range",
+      "category": "setting",
+      "group": "Static Presence Range",
+      "label": "Static Presence Max Range",
+      "controlType": "number",
+      "min": 0.6,
+      "max": 25,
+      "step": 0.1,
+      "unit": "m",
+      "description": "Staged value. Use Apply Static Range Settings to commit changes to the SEN0609 sensor.",
+      "required": false
+    },
+    "staticPresenceTriggerRange": {
+      "template": "number.${name}_static_presence_trigger_range",
+      "category": "setting",
+      "group": "Static Presence Range",
+      "label": "Static Presence Trigger Range",
+      "controlType": "number",
+      "min": 0,
+      "max": 25,
+      "step": 0.1,
+      "unit": "m",
+      "required": false
+    },
+    "applyStaticRangeSettings": {
+      "template": "button.${name}_apply_static_range_settings",
+      "category": "setting",
+      "group": "Static Presence Range",
+      "label": "Apply Static Range Settings",
+      "controlType": "button",
+      "description": "Commits staged min/max range changes to the SEN0609 sensor.",
+      "required": false
+    },
+    "staticPresenceTimeout": {
+      "template": "number.${name}_static_presence_timeout",
+      "category": "setting",
+      "group": "Static Presence Behaviour",
+      "label": "Static Presence Timeout",
+      "controlType": "number",
+      "min": 10,
+      "max": 600,
+      "step": 5,
+      "unit": "s",
+      "required": false
+    },
+    "staticPresenceOnDelay": {
+      "template": "number.${name}_static_presence_on_delay",
+      "category": "setting",
+      "group": "Static Presence Behaviour",
+      "label": "Static Presence On Delay",
+      "controlType": "number",
+      "min": 0,
+      "max": 2,
+      "step": 0.25,
+      "unit": "s",
+      "required": false
+    },
+    "staticPresenceSustainSensitivity": {
+      "template": "number.${name}_static_presence_sustain_sensitivity",
+      "category": "setting",
+      "group": "Static Presence Behaviour",
+      "label": "Static Presence Sustain Sensitivity",
+      "controlType": "number",
+      "min": 0,
+      "max": 9,
+      "step": 1,
+      "description": "Staged value. Use Apply Static Sensitivity Settings to commit changes to the SEN0609 sensor.",
+      "required": false
+    },
+    "staticPresenceTriggerSensitivity": {
+      "template": "number.${name}_static_presence_trigger_sensitivity",
+      "category": "setting",
+      "group": "Static Presence Behaviour",
+      "label": "Static Presence Trigger Sensitivity",
+      "controlType": "number",
+      "min": 0,
+      "max": 9,
+      "step": 1,
+      "description": "Staged value. Use Apply Static Sensitivity Settings to commit changes to the SEN0609 sensor.",
+      "required": false
+    },
+    "applyStaticSensitivitySettings": {
+      "template": "button.${name}_apply_static_sensitivity_settings",
+      "category": "setting",
+      "group": "Static Presence Behaviour",
+      "label": "Apply Static Sensitivity Settings",
+      "controlType": "button",
+      "description": "Commits staged sensitivity changes to the SEN0609 sensor.",
+      "required": false
+    },
+    "relayContactMode": {
+      "template": "select.${name}_relay_contact_mode",
+      "category": "setting",
+      "group": "Device",
+      "label": "Relay Contact Mode",
+      "controlType": "select",
+      "options": [
+        "Normally Open (NO)",
+        "Normally Closed (NC)"
+      ],
+      "required": false
+    },
+    "relayTriggerMode": {
+      "template": "select.${name}_relay_trigger_mode",
+      "category": "setting",
+      "group": "Device",
+      "label": "Relay Trigger Mode",
+      "controlType": "select",
+      "options": [
+        "Disabled",
+        "Motion Only",
+        "Presence Only",
+        "Motion or Presence"
+      ],
+      "required": false
+    },
+    "ledMode": {
+      "template": "select.${name}_led_mode",
+      "category": "setting",
+      "group": "Device",
+      "label": "LED Mode",
+      "controlType": "select",
+      "options": [
+        "Manual Control",
+        "Environmental",
+        "Presence",
+        "Environmental + Presence"
+      ],
+      "required": false
+    },
+    "networkStatusLed": {
+      "template": "select.${name}_network_status_led",
+      "category": "setting",
+      "group": "Device",
+      "label": "Network Status LED",
+      "controlType": "select",
+      "options": [
+        "Enabled",
+        "Disabled"
+      ],
+      "required": false
+    },
+    "ledBrightness": {
+      "template": "number.${name}_led_brightness",
+      "category": "setting",
+      "group": "Device",
+      "label": "LED Brightness",
+      "controlType": "number",
+      "min": 0.1,
+      "max": 1.0,
+      "step": 0.05,
+      "required": false
+    },
+    "deviceOccupancyTimeout": {
+      "template": "number.${name}_occupancy_timeout",
+      "category": "setting",
+      "group": "Device",
+      "label": "Occupancy Timeout",
+      "controlType": "number",
+      "min": 1,
+      "max": 600,
+      "step": 5,
+      "unit": "s",
+      "required": false
+    },
+    "motionTimeout": {
+      "template": "number.${name}_motion_timeout",
+      "category": "setting",
+      "group": "Device",
+      "label": "Motion Timeout",
+      "controlType": "number",
+      "min": 1,
+      "max": 120,
+      "step": 1,
+      "unit": "s",
+      "required": false
+    },
+    "temperatureCalibration": {
+      "template": "number.${name}_temperature_calibration",
+      "category": "setting",
+      "group": "Environmental Calibration",
+      "label": "Temperature Calibration",
+      "controlType": "number",
+      "min": -20,
+      "max": 20,
+      "step": 0.1,
+      "unit": "°C",
+      "required": false
+    },
+    "humidityCalibration": {
+      "template": "number.${name}_humidity_calibration",
+      "category": "setting",
+      "group": "Environmental Calibration",
+      "label": "Humidity Calibration",
+      "controlType": "number",
+      "min": -50,
+      "max": 50,
+      "step": 0.1,
+      "unit": "%",
+      "required": false
+    },
+    "illuminanceCalibration": {
+      "template": "number.${name}_illuminance_calibration",
+      "category": "setting",
+      "group": "Environmental Calibration",
+      "label": "Illuminance Calibration",
+      "controlType": "number",
+      "min": -50,
+      "max": 50,
+      "step": 1,
+      "unit": "lx",
+      "required": false
+    },
+    "target1X": {
+      "template": "sensor.${name}_target_1_x",
+      "category": "tracking",
+      "targetIndex": 1,
+      "property": "x",
+      "required": false
+    },
+    "target1Y": {
+      "template": "sensor.${name}_target_1_y",
+      "category": "tracking",
+      "targetIndex": 1,
+      "property": "y",
+      "required": false
+    },
+    "target1Active": {
+      "template": "binary_sensor.${name}_target_1_active",
+      "category": "tracking",
+      "targetIndex": 1,
+      "property": "active",
+      "required": false
+    },
+    "target2X": {
+      "template": "sensor.${name}_target_2_x",
+      "category": "tracking",
+      "targetIndex": 2,
+      "property": "x",
+      "required": false
+    },
+    "target2Y": {
+      "template": "sensor.${name}_target_2_y",
+      "category": "tracking",
+      "targetIndex": 2,
+      "property": "y",
+      "required": false
+    },
+    "target2Active": {
+      "template": "binary_sensor.${name}_target_2_active",
+      "category": "tracking",
+      "targetIndex": 2,
+      "property": "active",
+      "required": false
+    },
+    "target3X": {
+      "template": "sensor.${name}_target_3_x",
+      "category": "tracking",
+      "targetIndex": 3,
+      "property": "x",
+      "required": false
+    },
+    "target3Y": {
+      "template": "sensor.${name}_target_3_y",
+      "category": "tracking",
+      "targetIndex": 3,
+      "property": "y",
+      "required": false
+    },
+    "target3Active": {
+      "template": "binary_sensor.${name}_target_3_active",
+      "category": "tracking",
+      "targetIndex": 3,
+      "property": "active",
+      "required": false
+    },
+    "entry1Presence": {
+      "template": "binary_sensor.${name}_entry_1_presence",
+      "category": "sensor",
+      "subcategory": "entryOccupancy",
+      "label": "Entry 1 Presence",
+      "required": false
+    },
+    "entry2Presence": {
+      "template": "binary_sensor.${name}_entry_2_presence",
+      "category": "sensor",
+      "subcategory": "entryOccupancy",
+      "label": "Entry 2 Presence",
+      "required": false
+    },
+    "entryExitEvent": {
+      "template": "event.${name}_entry_exit_event",
+      "category": "sensor",
+      "subcategory": "entryExit",
+      "label": "Entry Exit Event",
+      "required": false
+    },
+    "zone1Occupancy": {
+      "template": "binary_sensor.${name}_zone_1_presence",
+      "category": "sensor",
+      "subcategory": "zoneOccupancy",
+      "zoneType": "regular",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "zone1TargetCount": {
+      "template": "sensor.${name}_zone_1_target_count",
+      "category": "sensor",
+      "subcategory": "zoneTargetCount",
+      "zoneType": "regular",
+      "zoneIndex": 1,
+      "required": false
+    },
+    "zone2Occupancy": {
+      "template": "binary_sensor.${name}_zone_2_presence",
+      "category": "sensor",
+      "subcategory": "zoneOccupancy",
+      "zoneType": "regular",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "zone2TargetCount": {
+      "template": "sensor.${name}_zone_2_target_count",
+      "category": "sensor",
+      "subcategory": "zoneTargetCount",
+      "zoneType": "regular",
+      "zoneIndex": 2,
+      "required": false
+    },
+    "zone3Occupancy": {
+      "template": "binary_sensor.${name}_zone_3_presence",
+      "category": "sensor",
+      "subcategory": "zoneOccupancy",
+      "zoneType": "regular",
+      "zoneIndex": 3,
+      "required": false
+    },
+    "zone3TargetCount": {
+      "template": "sensor.${name}_zone_3_target_count",
+      "category": "sensor",
+      "subcategory": "zoneTargetCount",
+      "zoneType": "regular",
+      "zoneIndex": 3,
+      "required": false
+    },
+    "zone4Occupancy": {
+      "template": "binary_sensor.${name}_zone_4_presence",
+      "category": "sensor",
+      "subcategory": "zoneOccupancy",
+      "zoneType": "regular",
+      "zoneIndex": 4,
+      "required": false
+    },
+    "zone4TargetCount": {
+      "template": "sensor.${name}_zone_4_target_count",
+      "category": "sensor",
+      "subcategory": "zoneTargetCount",
+      "zoneType": "regular",
+      "zoneIndex": 4,
+      "required": false
+    },
+    "firmwareBle": {
+      "template": "select.${name}_bluetooth_proxy",
+      "category": "setting",
+      "group": "Firmware Build",
+      "label": "Bluetooth Proxy",
+      "controlType": "select",
+      "options": [
+        "Disabled",
+        "Enabled"
+      ],
+      "description": "Indicates if Bluetooth proxy is enabled in firmware build",
+      "required": false
+    },
+    "firmwareCo2": {
+      "template": "select.${name}_co2_sensor",
+      "category": "setting",
+      "group": "Firmware Build",
+      "label": "CO2 Sensor",
+      "controlType": "select",
+      "options": [
+        "Disabled",
+        "Enabled"
+      ],
+      "description": "Indicates if CO2 sensor is enabled in firmware build",
+      "required": false
+    },
+    "firmwareNetwork": {
+      "template": "select.${name}_network_type",
+      "category": "setting",
+      "group": "Firmware Build",
+      "label": "Network Type",
+      "controlType": "select",
+      "options": [
+        "WiFi",
+        "Ethernet"
+      ],
+      "description": "Indicates network type configured in firmware build",
+      "required": false
+    }
+  }
+}

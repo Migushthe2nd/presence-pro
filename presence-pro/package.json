@@ -1,0 +1,29 @@
+{
+  "name": "presence-pro",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "bun dev/run.ts",
+    "build": "vite build && esbuild server/index.ts --bundle --platform=node --target=node20 --outfile=dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.0",
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.11.30",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/ws": "^8.5.12",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.0"
+  }
+}
