@@ -57,6 +57,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PresenceProConfigEntry) 
 
 async def async_unload_entry(hass: HomeAssistant, entry: PresenceProConfigEntry) -> bool:
     """Stop."""
+    await entry.runtime_data.async_save_people()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 

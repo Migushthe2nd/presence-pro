@@ -148,6 +148,86 @@ def test_turning_up_elsewhere_leaves_nobody_behind(seed: int, before: Pt, after:
     assert run.tracker.total == 1
 
 
+SOFA, KITCHEN, FRONT_DOOR = (2500, 1300), (7000, 2000), (8600, 4750)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_someone_who_sits_still_stays_until_they_are_seen_leaving(seed: int) -> None:
+    run = Run(seed=seed)
+    run.wait(15, SOFA)
+    # No sensor sees them any more.
+    assert occupied(run.wait(3000)) == {"living": 1}
+    assert run.tracker.total == 1
+    run.wait(3, (2700, 1500))
+    assert occupied(run.wait(600)) == {"living": 1}
+    run.walk((2700, 1500), (4500, 1600), (6500, 1600), KITCHEN)
+    counts = run.wait(5, KITCHEN)
+    assert occupied(counts) == {"kitchen": 1}
+    assert run.tracker.total == 1
+
+
+def test_not_when_they_can_have_left() -> None:
+    run = Run()
+    # The door to the street, which no sensor watches.
+    run.wait(15, FRONT_DOOR)
+    assert occupied(run.wait(20)) == {}
+    # Walking, and not in one place.
+    run = Run()
+    run.wait(12, SOFA)
+    run.walk(SOFA, (4000, 3000), speed=700)
+    assert occupied(run.wait(25)) == {}
+    # Switched off.
+    run = Run(lambda floor: floor["rooms"][0].update(hold=0))
+    run.wait(15, SOFA)
+    assert occupied(run.wait(20)) == {}
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_who_comes_in_while_someone_sits_still(seed: int) -> None:
+    run = Run(seed=seed)
+    run.wait(15, SOFA)
+    run.wait(60)
+    # A second person comes in through the front door.
+    run.walk(FRONT_DOOR, (7000, 4700), (7000, 2500))
+    counts = run.wait(5, KITCHEN)
+    assert occupied(counts) == {"living": 1, "kitchen": 1}
+    assert run.tracker.total == 2
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_sat_still_and_turns_up_in_another_room(seed: int) -> None:
+    run = Run(seed=seed)
+    run.wait(15, SOFA)
+    run.wait(60)
+    counts = run.wait(5, KITCHEN)
+    assert occupied(counts) == {"kitchen": 1}
+    assert run.tracker.total == 1
+
+
+def test_a_changed_plan_forgets_who_sat_still_in_a_room_that_is_gone() -> None:
+    run = Run()
+    run.wait(15, SOFA)
+    run.wait(60)
+    before = run.tracker
+    floor = parse_plan(plan())["floors"][0]
+    floor["rooms"] = [room for room in floor["rooms"] if room["id"] != "living"]
+    run.tracker = Tracker(FloorMap(floor))
+    run.tracker.take_over(before)
+    assert occupied(run.wait(20)) == {}
+
+
+def test_sitting_still_survives_a_restart() -> None:
+    run = Run()
+    run.wait(15, (1500, 2600))
+    run.wait(60)
+    left = run.tracker.still_there(run.now)
+    assert [round(seconds / 60) for _, seconds in left] == [119]
+    run.tracker = Tracker(run.tracker.floor)
+    run.tracker.restore(run.now, left)
+    assert occupied(run.wait(60)) == {"living": 1, "sofa-zone": 1}
+    assert occupied(run.wait(119 * 60)) == {}
+
+
 @pytest.mark.parametrize("seed", range(5))
 def test_walk_through_the_home_is_one_person(seed: int) -> None:
     run = Run(seed=seed)

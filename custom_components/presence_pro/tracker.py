@@ -54,6 +54,14 @@ THROUGH_WALL_S = 2.0
 # Someone seen elsewhere has left. Someone who is lost may still be there, for the delay of the room or zone.
 LEAVE_S = 3.0
 FOUND_AGAIN_MM = 1500
+# Radars lose people who sit or lie still, but not people who walk away. So someone who was in one place when they
+# were lost waits there, until a sensor sees them again or a door that no sensor watches was close enough to leave.
+SETTLED_S = 5.0
+SETTLED_MM = 800
+KNOWN_S = 10.0
+EXIT_REACH_MM = 1200
+BEYOND_MM = 500
+ARRIVED_S = 10.0
 SMOOTHING_S = 0.25
 
 
@@ -125,6 +133,9 @@ class FloorMap:
         self.sensors: dict[str, Pose] = {
             s["id"]: Pose(s["x"], s["y"], s["rotation"], fov.get(s["id"], 120)) for s in floor["sensors"]
         }
+        self.holds: dict[str, float] = {r["id"]: r.get("hold", 0) * 60 for r in floor["rooms"]}
+        # Per room: every way out, and the place right behind it.
+        self.exits: dict[str, list[tuple[Pt, Pt]]] = {i: [] for i in self.rooms}
         # Every opening: middle, half the width, and the rooms it leads to.
         self.doors: list[tuple[Pt, float, set[str]]] = []
         for room in floor["rooms"]:
@@ -134,6 +145,11 @@ class FloorMap:
                 at = (a[0] + (b[0] - a[0]) * door["position"], a[1] + (b[1] - a[1]) * door["position"])
                 leads_to = {i for i, c in self.rooms.items() if self._wall_distance(at, c) < 250}
                 self.doors.append((at, door["width"] / 2, leads_to | {room["id"]}))
+                length = distance(a, b) or 1
+                aside = ((a[1] - b[1]) / length * BEYOND_MM, (b[0] - a[0]) / length * BEYOND_MM)
+                sides = [(at[0] + aside[0], at[1] + aside[1]), (at[0] - aside[0], at[1] - aside[1])]
+                for i in leads_to | {room["id"]}:
+                    self.exits[i] += [(at, side) for side in sides if not in_polygon(side, self.rooms[i])]
 
     @staticmethod
     def _wall_distance(p: Pt, corners: Sequence[Pt]) -> float:
@@ -220,6 +236,12 @@ class Person:
     mismatched: bool = False
     # Where a sensor really saw them in the last moments.
     path: list[tuple[float, Pt]] = field(default_factory=list)
+    # The room and place where they were first seen, until it is clear where they came from.
+    origin: tuple[str, Pt] | None = None
+    # When a sensor last saw them move.
+    moved: float = 0.0
+    # Until when they are believed to sit still where no sensor sees them any more.
+    waits: float | None = None
     # Since when a reading that was taken for their ghost explains more than they do.
     doubted: float | None = None
     # Since when they are only a ghost, which can also be the ghost of someone else.
@@ -227,7 +249,8 @@ class Person:
 
     def away(self, p: Pt) -> float:
         """Return how far a reading is from this person, now or a moment ago."""
-        return min(distance(at, p) for at in (self.at, *(at for _, at in self.path)))
+        last = self.path[-1][0] if self.path else 0
+        return min(distance(at, p) for at in (self.at, *(at for t, at in self.path if last - t <= LATE_S)))
 
     def direct(self, now: float) -> dict[str, _Link]:
         """Return the sensors that really see this person right now."""
@@ -291,6 +314,8 @@ class Tracker:
         self.total = 0
         # People who are someone who was lost a moment ago, maybe in another room. Nobody is counted twice.
         self._same: dict[int, int] = {}
+        # The sensors that work, or None for all.
+        self.online: Container[str] | None = None
 
     def take_over(self, old: Tracker) -> None:
         """Go on with the people of a tracker for an earlier version of this floor."""
@@ -300,6 +325,11 @@ class Tracker:
             person.links = {s: link for s, link in person.links.items() if s in self.floor.sensors}
             if person.room not in self.floor.rooms:
                 person.room = self.floor.room_at(person.at)
+            if person.origin and person.origin[0] not in self.floor.rooms:
+                person.origin = None
+            if person.waits and not self.floor.holds.get(person.room or ""):
+                # They no longer wait here, and are gone after the usual delay.
+                person.waits = self._last
         for area, presence in self._presence.items():
             if area in old._presence:
                 presence.members = old._presence[area].members
@@ -307,7 +337,27 @@ class Tracker:
     @property
     def busy(self) -> bool:
         """Tell if time alone can still change something."""
-        return bool(self.people) or any(p.members for p in self._presence.values())
+        return any(not p.waits for p in self.people.values()) or any(
+            i not in self.people for p in self._presence.values() for i in p.members
+        )
+
+    def still_there(self, now: float) -> list[tuple[Pt, float]]:
+        """Return where people sit still, and for how many seconds that is believed. For after a restart."""
+        return [
+            (p.at, p.waits - now if p.waits else self.floor.holds.get(p.room or "", 0))
+            for p in self.people.values()
+            if p.waits or self._starts_to_wait(p)
+        ]
+
+    def restore(self, now: float, still_there: Iterable[tuple[Pt, float]]) -> None:
+        """Go on with the people of before a restart, until a sensor sees where they are."""
+        for at, seconds in still_there:
+            if seconds <= 0 or (room := self.floor.room_at(at)) is None:
+                continue
+            person = Person(next(self._ids), at, now - KNOWN_S, now, room, confirmed=True)
+            person.path, person.moved, person.waits = [(now, at)], now, now + min(seconds, self.floor.holds[room])
+            person.zones = self._zones_at(at, room)
+            self.people[person.id] = person
 
     @property
     def counts(self) -> dict[str, int]:
@@ -346,6 +396,7 @@ class Tracker:
         self._let_go(now)
         self._rethink(now)
         self._merge(now)
+        self._place_new(now)
         for person in list(self.people.values()):
             self._move(now, elapsed, person)
         for area, presence in self._presence.items():
@@ -422,7 +473,9 @@ class Tracker:
                 self._add(now, sensor, _Link(reading.at, reading.target, now))
 
     def _add(self, now: float, sensor: str, link: _Link) -> None:
-        person = Person(next(self._ids), link.at, now, now, self.floor.room_at(link.at), links={sensor: link})
+        room = self.floor.room_at(link.at)
+        person = Person(next(self._ids), link.at, now, now, room, links={sensor: link})
+        person.origin = (room, link.at) if room else None
         self.people[person.id] = person
 
     def _sort_out(self, now: float, person: Person) -> None:
@@ -519,7 +572,10 @@ class Tracker:
                 person.unsure = now
             elif now - person.unsure >= GHOST_UNSURE_S:
                 other.links |= active
-                self._remove(person)
+                if person.waits:
+                    person.links, person.unsure = {}, None
+                else:
+                    self._remove(person)
 
     def _rethink(self, now: float) -> None:
         """Turn it around when a ghost explains more readings as the real person than the other way round."""
@@ -562,6 +618,57 @@ class Tracker:
                     o.ghost = True
                     person.links[s] = o
                 self._replace(other, person)
+
+    def _place_new(self, now: float) -> None:
+        """People come in through a door that no sensor watches. Anyone else who is new is someone who was waiting."""
+        for person in list(self.people.values()):
+            if not person.confirmed or person.origin is None:
+                continue
+            room, at = person.origin
+            exits = sorted((distance(at, door), beyond) for door, beyond in self.floor.exits[room])
+            came_in = bool(exits) and exits[0][0] <= EXIT_REACH_MM and not self._watched(exits[0][1])
+            # The sensor that loses someone repeats their last place for a while, so they can be new here before that.
+            if came_in or now - person.born > ARRIVED_S:
+                person.origin = None
+                continue
+            waiting = [p for p in self.people.values() if p.waits and p.moved < person.born + COAST_S]
+            seen = person.direct(now)
+            waiting = [p for p in waiting if not all(self._is_ghost(s, o.at, p.at) for s, o in seen.items())]
+            if not seen or not waiting:
+                continue
+            old = min(waiting, key=lambda p: distance(p.at, at))
+            person.origin = None
+            # Unless it is someone else, who was lost on the move.
+            lost = [m for p in self._presence.values() for i, m in p.members.items() if i not in self.people]
+            if all(distance(m.at, at) >= distance(old.at, at) for m in lost):
+                person.born = old.born
+                self._replace(old, person)
+
+    def _can_leave(self, room: str, at: Pt) -> bool:
+        """Tell if someone at this place can go out without any sensor seeing it."""
+        return any(
+            distance(at, door) <= EXIT_REACH_MM and not self._watched(beyond) for door, beyond in self.floor.exits[room]
+        )
+
+    def _watched(self, at: Pt) -> bool:
+        """Tell if a sensor would see someone here, and they would still be in one of the rooms."""
+        return any(in_polygon(at, corners) for corners in self.floor.rooms.values()) and any(
+            (self.online is None or s in self.online)
+            and distance(pose.at, at) <= RANGE_MM
+            and not self.floor.hidden(s, at)
+            for s, pose in self.floor.sensors.items()
+        )
+
+    def _starts_to_wait(self, person: Person) -> bool:
+        """Tell if someone who was just lost has to be there still."""
+        return (
+            person.confirmed
+            and person.room is not None
+            and self.floor.holds.get(person.room, 0) > 0
+            and person.path[-1][0] - person.born >= KNOWN_S
+            and all(distance(at, person.at) <= SETTLED_MM for _, at in person.path)
+            and not self._can_leave(person.room, person.at)
+        )
 
     def _likelier(self, now: float, a: Person, b: Person) -> bool:
         """Choose between two people who could each be the ghost of the other. Without a choice, neither counts."""
@@ -625,15 +732,24 @@ class Tracker:
                 person.at[0] + (target[0] - person.at[0]) * part,
                 person.at[1] + (target[1] - person.at[1]) * part,
             )
-            person.path = [step for step in person.path if now - step[0] <= LATE_S] + [(now, person.at)]
+            person.path = [step for step in person.path if now - step[0] <= SETTLED_S] + [(now, person.at)]
+            person.waits = None
+            if any(self._still[s, link.target][1] == now for s, link in direct.items()):
+                person.moved = now
             # Someone who may turn out to be a ghost has to wait for that.
             person.confirmed |= now - person.born >= CONFIRM_S and not person.ghostly
             self._place(now, person)
+        elif person.waits:
+            if now > person.waits:
+                self._remove(person)
         elif any(link.time == now for link in person.links.values()):
             # Only the ghost is left, but there is no ghost without a person.
             person.seen = now
         elif now - person.seen > (COAST_S if person.confirmed else CONFIRM_S):
-            self._remove(person)
+            if self._starts_to_wait(person):
+                person.waits = person.path[-1][0] + self.floor.holds[person.room or ""]
+            else:
+                self._remove(person)
 
     def _place(self, now: float, person: Person) -> None:
         room = self.floor.room_at(person.at)
@@ -646,8 +762,7 @@ class Tracker:
                 person.moving = (room, now)
             if now - person.moving[1] >= THROUGH_WALL_S:
                 person.room, person.moving = room, None
-        person.zones = [
-            z.id
-            for z in self.floor.zones
-            if (z.room is None or z.room == person.room) and in_polygon(person.at, z.corners)
-        ]
+        person.zones = self._zones_at(person.at, person.room)
+
+    def _zones_at(self, at: Pt, room: str | None) -> list[str]:
+        return [z.id for z in self.floor.zones if (z.room is None or z.room == room) and in_polygon(at, z.corners)]

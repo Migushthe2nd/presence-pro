@@ -22,6 +22,7 @@ const roomAspects = (room: Room, floor: Floor): Aspects => ({
   doors: room.doors.map((d) => `${d.segment}/${d.position}/${d.width}`).sort().join(),
   area: room.areaId,
   delay: room.offDelay,
+  'sitting still': room.hold,
   floor: floor.id,
 });
 const zoneAspects = (zone: Zone, floor: Floor): Aspects => ({

@@ -1,4 +1,4 @@
-import { DEFAULT_OFF_DELAY, type Floor, type Pt, type ZoneType } from '../../shared/plan';
+import { DEFAULT_HOLD, DEFAULT_OFF_DELAY, type Floor, type Pt, type ZoneType } from '../../shared/plan';
 import * as ops from './ops';
 import { editFloor, planStore } from './planStore';
 import { newId } from './store';
@@ -10,7 +10,7 @@ export const createRoom = (floor: Floor, points: Pt[]): void => {
   const id = newId();
   editFloor(floor.id, (f) => ({
     ...f,
-    rooms: [...f.rooms, { id, name: `Room ${f.rooms.length + 1}`, points, material: 'none', doors: [], areaId: null, offDelay: DEFAULT_OFF_DELAY }],
+    rooms: [...f.rooms, { id, name: `Room ${f.rooms.length + 1}`, points, material: 'none', doors: [], areaId: null, offDelay: DEFAULT_OFF_DELAY, hold: DEFAULT_HOLD }],
   }));
   select('room', id);
 };

@@ -38,7 +38,9 @@ Open **Presence Pro** in the sidebar.
 ### Good to know
 
 - A room is unavailable when none of the sensors in it work, so automations can tell that apart from nobody being there. A floor is unavailable when nobody is seen while one of its rooms is unavailable.
-- Rooms and zones stay occupied for a while after someone is lost, 15 seconds unless you change it. Someone who is seen walking away does not have to wait for that.
+- Radars lose people who sit or lie still, often within a minute. Presence Pro keeps them in the room until they are seen leaving, for up to 2 hours unless you change that per room. They show as an open circle in Live. This also survives a restart of Home Assistant.
+- For that it has to know how people can leave, so draw every door. Next to a door that no sensor watches, someone who is lost counts as gone.
+- In other cases rooms and zones stay occupied for a while after someone is lost, 15 seconds unless you change it. Someone who is seen walking away does not have to wait for that.
 - Sensors do not need the same settings. A maximum distance or a mounting direction even has to differ. When a sensor sends too little to follow people, Presence Pro says so and offers to fix it.
 - Timeouts and entry/exit detection on the sensor only matter for its own entities. Here you set a delay per room and zone.
 - Sensors have to hang on a wall. Presence Pro cannot use one on the ceiling yet.

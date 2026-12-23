@@ -9,6 +9,7 @@ import time
 from typing import Any, Literal
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.helpers.debounce import Debouncer
@@ -29,6 +30,9 @@ SIGNAL_AREAS = f"{DOMAIN}_areas"
 SETTLE_S = 0.05
 # While someone is around, time matters too: people get lost, and delays run out.
 TICK_S = 0.25
+# People who sit still where no sensor sees them any more do not need that.
+WAITING_TICK_S = 10
+SAVE_PEOPLE_S = 30
 # Someone in front of a sensor that just came back is only counted after a moment.
 READY_S = 0.6
 BACKUP_EVERY_S = 600
@@ -116,6 +120,9 @@ class Hub:
         self.entry = entry
         self._store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.plan")
         self._backups: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.backups")
+        # Who sits still somewhere, so they are not forgotten when Home Assistant restarts.
+        self._still_there: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.people")
+        self._waiting: set[str] = set()
         self._last_backup = 0.0
         self._profiles: list[dict[str, Any]] = []
         # The plan in the editor, and the one Home Assistant uses since the last Apply.
@@ -144,11 +151,32 @@ class Hub:
         """Read the stored plan."""
         self._profiles = await self.hass.async_add_executor_job(load_profiles)
         if data := await self._store.async_load():
-            self.draft, self.applied, self.revision = data["draft"], data["applied"], data["revision"]
+            # Checking them also fills in what an older version did not know.
+            self.draft, self.applied, self.revision = (
+                parse_plan(data["draft"]),
+                parse_plan(data["applied"]),
+                data["revision"],
+            )
             self._assigned = data["assigned"]
         self._find_sensors()
         self._use_plan()
+        for floor_id, people in (await self._still_there.async_load() or {}).items():
+            if tracker := self._trackers.get(floor_id):
+                left = [((p["x"], p["y"]), p["until"] - time.time()) for p in people]
+                tracker.restore(time.monotonic(), left)
         await self._save()
+
+    @callback
+    def _people_to_save(self) -> dict[str, Any]:
+        now, today = time.monotonic(), time.time()
+        return {
+            floor_id: [{"x": at[0], "y": at[1], "until": today + left} for at, left in tracker.still_there(now)]
+            for floor_id, tracker in self._trackers.items()
+        }
+
+    async def async_save_people(self, _event: Event[Any] | None = None) -> None:
+        """Remember who sits still, for after a restart."""
+        await self._still_there.async_save(self._people_to_save())
 
     @callback
     def async_start(self) -> None:
@@ -159,6 +187,7 @@ class Hub:
             ar.EVENT_AREA_REGISTRY_UPDATED,
         ):
             self.entry.async_on_unload(self.hass.bus.async_listen(event, self._registry_changed))
+        self.entry.async_on_unload(self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self.async_save_people))
         self.entry.async_on_unload(self._stop)
         self._watch()
         self._schedule(0)
@@ -266,6 +295,7 @@ class Hub:
         ghosts: list[dict[str, Any]] = []
         counts: dict[str, int | None] = {}
         for floor_id, tracker in self._trackers.items():
+            tracker.online = self._online
             tracker.update(now, self._readings(tracker.floor))
             counts |= tracker.counts
             if floor_id in self.areas:
@@ -278,7 +308,9 @@ class Hub:
                     "y": round(p.at[1]),
                     "room": p.room,
                     "zones": p.zones,
-                    "sensors": list(p.links),
+                    "sensors": [] if p.waits else list(p.links),
+                    # No sensor sees them right now, but nobody saw them leave either.
+                    "waits": p.waits is not None,
                 }
                 for p in tracker.people.values()
                 if p.confirmed
@@ -296,6 +328,9 @@ class Hub:
             # A floor is only empty when that is certain for every room that has a sensor.
             if area.sensors and not counts[floor]:
                 counts[floor] = None
+        if (waiting := {p["id"] for p in people if p["waits"]}) != self._waiting:
+            self._waiting = waiting
+            self._still_there.async_delay_save(self._people_to_save, SAVE_PEOPLE_S)
         if counts != self.counts:
             self.counts = counts
             async_dispatcher_send(self.hass, SIGNAL_AREAS)
@@ -305,6 +340,8 @@ class Hub:
             self._send(live)
         if any(t.busy for t in self._trackers.values()) or len(ready) < len(self._online):
             self._schedule(TICK_S)
+        elif waiting:
+            self._schedule(WAITING_TICK_S)
 
     def _readings(self, floor: FloorMap) -> Iterable[Reading]:
         for sensor_id, pose in floor.sensors.items():
@@ -348,6 +385,7 @@ class Hub:
         """Remove everything that is stored."""
         await self._store.async_remove()
         await self._backups.async_remove()
+        await self._still_there.async_remove()
 
     async def _back_up(self, plan: Plan, always: bool) -> None:
         now = time.time()

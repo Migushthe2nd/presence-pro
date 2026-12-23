@@ -43,6 +43,8 @@ export interface LivePerson {
   room: string | null;
   zones: string[];
   sensors: string[];
+  /** No sensor sees them right now, but they were not seen leaving either. */
+  waits: boolean;
 }
 
 export interface Tracking {

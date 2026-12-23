@@ -33,6 +33,8 @@ export interface Room {
   areaId: string | null;
   /** Seconds to stay occupied after someone was lost there. */
   offDelay: number;
+  /** Minutes to keep someone who was lost while sitting still, and was not seen leaving. */
+  hold: number;
 }
 
 export interface Furniture {
@@ -95,6 +97,8 @@ export class PlanError extends Error {}
 export const MAX_POINTS = 100;
 export const DEFAULT_OFF_DELAY = 15;
 export const MAX_OFF_DELAY = 3600;
+export const DEFAULT_HOLD = 120;
+export const MAX_HOLD = 720;
 
 const LIMIT_MM = 1_000_000;
 
@@ -193,6 +197,7 @@ export const parsePlan = (value: unknown): Plan => {
               hinge: oneOf(door.hinge, `${q}.hinge`, ['left', 'right'] as const),
             };
           }),
+          hold: room.hold === undefined ? DEFAULT_HOLD : num(room.hold, `${p}.hold`, 0, MAX_HOLD),
           ...inArea(room, p),
         };
       }),

@@ -13,7 +13,7 @@ import { snap } from '../web/src/snap';
 const room = (over: Partial<Room> = {}): Room => ({
   id: 'r1', name: 'Room', material: 'none', points: ops.rectangle({ x: 0, y: 0 }, { x: 4000, y: 3000 }),
   doors: [{ id: 'd1', segment: 2, position: 0.25, width: 800, style: 'single', swing: 'in', hinge: 'left' }],
-  areaId: null, offDelay: 15, ...over,
+  areaId: null, offDelay: 15, hold: 120, ...over,
 });
 const floor = (over: Partial<Floor> = {}): Floor => ({
   ...emptyFloor('f', 'Home'),
@@ -170,6 +170,7 @@ describe('a plan from a file', () => {
     expect(parsePlan(JSON.parse(JSON.stringify(plan())))).toEqual(plan());
     const bare = JSON.parse(JSON.stringify(plan()));
     delete bare.floors[0].rooms[0].offDelay;
+    delete bare.floors[0].rooms[0].hold;
     delete bare.floors[0].zones[0].sensorIds;
     expect(parsePlan(bare)).toEqual(plan());
   });

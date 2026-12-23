@@ -173,6 +173,8 @@ async def test_rooms_become_devices(hass: HomeAssistant, home: Home, commands: C
 async def test_floors(hass: HomeAssistant, home: Home, commands: Commands) -> None:
     entry = await start(hass)
     new = parse_plan(plan(home.ids))
+    for room in new["floors"][0]["rooms"]:
+        room["hold"] = 0
     new["floors"].append({"id": "up", "name": "Upstairs", "rooms": [], "furniture": [], "sensors": [], "zones": []})
     await apply(commands, new)
     await home.wait(1)
@@ -285,6 +287,28 @@ async def test_occupied_room_is_never_off(hass: HomeAssistant, home: Home, comma
     assert await hass.config_entries.async_reload(entry.entry_id)
     await home.wait(3, (7000, 2000))
     assert seen[-1] == "on"
+    assert "off" not in seen
+
+
+async def test_someone_asleep_survives_a_restart(hass: HomeAssistant, home: Home, commands: Commands) -> None:
+    entry = await start(hass)
+    await apply(commands, plan(home.ids))
+    await home.wait(15, (1500, 2600))
+    await home.wait(60)
+    seen: list[str] = []
+
+    @callback
+    def note(event: Event[EventStateChangedData]) -> None:
+        seen.append(event.data["new_state"].state)
+
+    async_track_state_change_event(
+        hass, ["binary_sensor.living_room_sofa", "binary_sensor.ground_floor_occupancy"], note
+    )
+    assert state(hass, "binary_sensor.living_room_sofa") == "on"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await home.wait(30)
+    assert state(hass, "binary_sensor.living_room_sofa") == "on"
+    assert state(hass, "sensor.living_room_people") == "1"
     assert "off" not in seen
 
 

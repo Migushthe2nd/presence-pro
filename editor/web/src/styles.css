@@ -228,6 +228,7 @@ ul.problem { margin: 0; padding-left: 18px; }
 .person { transition: transform 0.18s linear; }
 .person-halo { fill: currentColor; opacity: 0.24; }
 .person-dot { fill: currentColor; stroke: #fff; }
+.person.waits .person-dot { fill: var(--surface); stroke: currentColor; }
 .trail { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; opacity: 0.55; }
 .edge-hit { stroke: transparent; fill: none; cursor: move; }
 .handle { cursor: move; }

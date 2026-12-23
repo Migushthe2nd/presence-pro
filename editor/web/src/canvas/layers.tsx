@@ -218,6 +218,8 @@ interface Dot {
   at: Pt;
   /** Of the sensor that reports it, or none for a person put together from all sensors. */
   sensorId: string | null;
+  /** Nobody sees them right now, but they were not seen leaving. */
+  waits?: boolean;
 }
 
 /**
@@ -242,7 +244,7 @@ export const People = ({ floor, px }: { floor: Floor; px: number }) => {
     : together && !raw
       ? []
       : targetsNow(floor.sensors, live);
-  const dots: Dot[] = together ? peopleOn(live, floor.id).map((p) => ({ key: p.id, at: { x: p.x, y: p.y }, sensorId: null })) : targets;
+  const dots: Dot[] = together ? peopleOn(live, floor.id).map((p) => ({ key: p.id, at: { x: p.x, y: p.y }, sensorId: null, waits: p.waits })) : targets;
 
   useEffect(() => trail.current.clear(), [trails, floor.id, past === null, together]);
   const time = at ?? Date.now();
@@ -277,7 +279,8 @@ export const People = ({ floor, px }: { floor: Floor; px: number }) => {
           <circle key={t.key} cx={t.at.x} cy={t.at.y} r={5 * px} fill={colorOf(t.sensorId)} opacity={0.7} />
         ))}
       {dots.map((dot) => (
-        <g key={dot.key} className="person" style={{ color: colorOf(dot.sensorId), transform: `translate(${dot.at.x}px, ${dot.at.y}px)` }}>
+        <g key={dot.key} className={dot.waits ? 'person waits' : 'person'} style={{ color: colorOf(dot.sensorId), transform: `translate(${dot.at.x}px, ${dot.at.y}px)` }}>
+          {dot.waits && <title>Still here: nobody saw them leave</title>}
           <circle r={17 * px} className="person-halo" />
           <circle r={9 * px} className="person-dot" strokeWidth={2.5 * px} />
         </g>

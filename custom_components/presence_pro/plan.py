@@ -13,6 +13,8 @@ from .geometry import Pt, in_polygon, sample, surface
 VERSION = 2
 DEFAULT_OFF_DELAY = 15
 MAX_OFF_DELAY = 3600
+DEFAULT_HOLD = 120
+MAX_HOLD = 720
 
 type Plan = dict[str, Any]
 
@@ -70,6 +72,8 @@ _FLOOR = {
                     vol.Required("hinge"): vol.In(["left", "right"]),
                 }
             ],
+            # Minutes to keep someone who was lost without being seen leaving.
+            vol.Optional("hold", default=DEFAULT_HOLD): _number(0, MAX_HOLD),
             **_AREA,
         }
     ],
