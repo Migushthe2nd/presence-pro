@@ -73,7 +73,7 @@ export const openHistory = async (floor: Floor, hours = 24): Promise<void> => {
   const infos = sensorsOf(floor);
   const ids = [floor, ...floor.rooms, ...floor.zones].flatMap((a) => liveStore.get().entities[`${a.id}-occupancy`] ?? []);
   positionIds = infos.flatMap((info) =>
-    Object.entries(info.entities).flatMap(([key, id]) => (/^(target\d+(X|Y|Active)|installationAngle)$/.test(key) ? [id] : [])),
+    Object.entries(info.entities).flatMap(([key, id]) => (/^(target\d+(X|Y)|installationAngle)$/.test(key) ? [id] : [])),
   );
   positions = null;
   stopLoading();

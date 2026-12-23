@@ -1,6 +1,6 @@
 import type { Floor, PlacedSensor, Room, Zone } from '../../../shared/plan';
 import { historyStore, usePresence } from '../history';
-import { isOffline, liveStore, useSensorInfo } from '../liveStore';
+import { isOffline, liveStore, settingsToFix, useSensorInfo } from '../liveStore';
 import * as ops from '../ops';
 import { planStore } from '../planStore';
 import { select, sensorColor, uiStore } from '../ui';
@@ -46,14 +46,14 @@ const RoomState = ({ room, zones }: { room: Room; zones: Zone[] }) => (
 const SensorRow = ({ sensor }: { sensor: PlacedSensor }) => {
   const info = useSensorInfo(sensor.id);
   const plan = planStore.use((s) => s.plan);
-  const offline = liveStore.use((s) => isOffline(s, info));
+  const status = liveStore.use((s) => (isOffline(s, info) ? 'Offline' : settingsToFix(s.states, info!).length > 0 ? 'Check its settings' : 'Online'));
   return (
     <button type="button" className="list-item" onClick={() => select('sensor', sensor.id)}>
       <span>
         <span className="swatch" style={{ background: sensorColor(plan, sensor.id) }} />
         {info?.name ?? 'Unknown sensor'}
       </span>
-      <small className={offline ? 'problem' : ''}>{offline ? 'Offline' : 'Online'}</small>
+      <small className={status === 'Online' ? '' : 'problem'}>{status}</small>
     </button>
   );
 };

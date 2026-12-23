@@ -5,7 +5,7 @@ import type { SensorInfo, ServerMessage } from '../shared/protocol';
 import { setHass } from '../web/src/api';
 import { changesBetween } from '../web/src/changes';
 import { placeSensor } from '../web/src/create';
-import { connectLive, lengthMm, liveStore, targetsNow, targetsOf, type LiveState } from '../web/src/liveStore';
+import { connectLive, lengthMm, liveStore, settingsToFix, targetsNow, targetsOf, type LiveState } from '../web/src/liveStore';
 import * as ops from '../web/src/ops';
 import { applyPlan, editFloor, keepMine, loadPlan, loadTheirs, planStore, saveNow, undo } from '../web/src/planStore';
 import { snap } from '../web/src/snap';
@@ -122,13 +122,23 @@ describe('sensors and zones', () => {
     const states: Record<string, any> = { x1: { state: '1.5', unit: 'm' }, y1: { state: '200', unit: 'cm' }, a1: { state: 'on' } };
     const people = () => targetsOf({ ...floor().sensors[0], rotation: 0 }, info(), 0, (id) => states[id]);
     expect(people()[0].at).toEqual({ x: 1500, y: 2000 });
+    // At the lower tracking levels this is always off.
     states.a1 = { state: 'off' };
-    expect(people()).toEqual([]);
-    states.a1 = { state: 'on' };
+    expect(people()).toHaveLength(1);
     states.x1 = states.y1 = { state: '0', unit: 'mm' };
     expect(people()).toEqual([]);
     expect(lengthMm({ state: 'unknown' })).toBeNull();
     expect(lengthMm({ state: '' })).toBeNull();
+  });
+  test('only asks to change settings that make following people impossible', () => {
+    const select = (key: string) => ({ key, label: key, group: '', control: 'select' as const, description: null });
+    const sensor = info('s1', { entities: { targetUpdateRate: 'r', updateSpeed: 'v', trackingBehaviour: 'b' }, settings: ['targetUpdateRate', 'updateSpeed', 'trackingBehaviour'].map(select) });
+    const fixes = (r: string, v: string, b: string) =>
+      settingsToFix({ r: { state: r, options: ['Every update', 'Every 2 updates'] }, v: { state: v }, b: { state: b, options: ['None', 'Targets Position ', 'Above + Zone count'] } }, sensor).map((f) => `${f.setting.key}=${f.value}`);
+    expect(fixes('Every update', 'Slower (0.5s)', 'Targets Position')).toEqual([]);
+    expect(fixes('Every 5 updates', 'Faster (0.1s)', 'Above + Zone count')).toEqual([]);
+    expect(fixes('Every 2 updates', 'Slower (0.5s)', 'None')).toEqual(['trackingBehaviour=Targets Position ', 'targetUpdateRate=Every update']);
+    expect(settingsToFix({}, info())).toEqual([]);
   });
 });
 

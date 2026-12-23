@@ -39,7 +39,8 @@ Open **Presence Pro** in the sidebar.
 
 - A room is unavailable when none of the sensors in it work, so automations can tell that apart from nobody being there. A floor is unavailable when nobody is seen while one of its rooms is unavailable.
 - Rooms and zones stay occupied for a while after someone is lost, 15 seconds unless you change it. Someone who is seen walking away does not have to wait for that.
-- Sensors do not have to be equally fast, but let them send every position: keep **Update speed** at 0.5 seconds or less and **Extra entities update** at every update.
+- Sensors do not need the same settings. A maximum distance or a mounting direction even has to differ. When a sensor sends too little to follow people, Presence Pro says so and offers to fix it.
+- Timeouts and entry/exit detection on the sensor only matter for its own entities. Here you set a delay per room and zone.
 - Sensors have to hang on a wall. Presence Pro cannot use one on the ceiling yet.
 - The people count is an estimate. Radars miss people who sit very still, and mix up people who stand close together.
 - Exclusions that are still stored on a sensor hide people from Presence Pro as well. Remove them there if a spot stays empty.

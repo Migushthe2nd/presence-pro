@@ -36,7 +36,7 @@ def _unique_id_tail(unique_id: str) -> str:
 def _is_used(key: str, definition: dict[str, Any]) -> bool:
     match definition["category"]:
         case "tracking":
-            return definition.get("property") in ("x", "y", "active")
+            return definition.get("property") in ("x", "y")
         case "setting":
             return not (definition.get("group") or "").startswith("Firmware")
         case "zone":
@@ -188,12 +188,10 @@ def targets(hass: HomeAssistant, sensor: Sensor) -> list[tuple[int, Pt]]:
     """Return the number and position of every target, in the coordinates of the sensor."""
     result: list[tuple[int, Pt]] = []
     for n in range(1, sensor.targets + 1):
-        ids = [sensor.entities.get(f"target{n}{part}") for part in ("X", "Y", "Active")]
-        x, y = (millimetres(hass.states.get(i)) if i else None for i in ids[:2])
-        # The firmware reports 0, 0 for nobody.
+        ids = [sensor.entities.get(f"target{n}{part}") for part in ("X", "Y")]
+        x, y = (millimetres(hass.states.get(i)) if i else None for i in ids)
+        # The firmware reports 0, 0 for nobody. Its "active" entity is always off at some tracking levels.
         if x is None or y is None or (x == 0 and y == 0):
-            continue
-        if ids[2] and (active := hass.states.get(ids[2])) and active.state == "off":
             continue
         result.append((n, (x, y)))
     return result

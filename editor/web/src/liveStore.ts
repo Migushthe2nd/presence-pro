@@ -1,4 +1,4 @@
-import type { EntityState, LivePerson, SensorInfo, ServerMessage, Tracking } from '../../shared/protocol';
+import type { EntityState, LivePerson, SensorInfo, SensorSetting, ServerMessage, Tracking } from '../../shared/protocol';
 import type { PlacedSensor, Pt } from '../../shared/plan';
 import { toFloor } from '../../shared/geometry';
 import { api } from './api';
@@ -102,6 +102,26 @@ export const angleOf = (states: Record<string, EntityState>, info: SensorInfo): 
 export const rangeMm = (states: Record<string, EntityState>, info: SensorInfo): number =>
   lengthMm(states[info.entities.maxDistance]) || info.maxRangeMm;
 
+/** Slower than this, someone who walks is too far away again by the next position. */
+const SLOWEST_S = 0.6;
+
+/** The settings with which a sensor sends too little to follow people. All others can differ per sensor. */
+export const settingsToFix = (states: Record<string, EntityState>, info: SensorInfo): Array<{ setting: SensorSetting; value: string; why: string }> => {
+  const stateOf = (key: string): EntityState | undefined => states[info.entities[key]];
+  const fix = (key: string, best: RegExp, why: string) => {
+    const setting = info.settings.find((s) => s.key === key);
+    const value = stateOf(key)?.options?.find((o) => best.test(o));
+    return setting && value ? [{ setting, value, why }] : [];
+  };
+  // "Every 5 updates" and "Slow (0.4s)".
+  const skipped = Number(/\d+/.exec(stateOf('targetUpdateRate')?.state ?? '')?.[0] ?? 1);
+  const speed = Number(/[\d.]+(?=s)/.exec(stateOf('updateSpeed')?.state ?? '')?.[0] ?? 0.3);
+  return [
+    ...(stateOf('trackingBehaviour')?.state === 'None' ? fix('trackingBehaviour', /position/i, 'It does not send positions, so Presence Pro sees nobody here.') : []),
+    ...(skipped * speed > SLOWEST_S ? fix('targetUpdateRate', /^every update$/i, 'It sends positions too slowly to follow someone who walks.') : []),
+  ];
+};
+
 /** One target of one sensor. Two sensors that see the same person give two of these. */
 export interface Target {
   key: string;
@@ -118,11 +138,11 @@ export const targetsOf = (
 ): Target[] => {
   const found: Target[] = [];
   for (let i = 1; i <= info.targets; i++) {
-    const { [`target${i}X`]: idX, [`target${i}Y`]: idY, [`target${i}Active`]: idActive } = info.entities;
+    const { [`target${i}X`]: idX, [`target${i}Y`]: idY } = info.entities;
     const x = idX ? lengthMm(read(idX)) : null;
     const y = idY ? lengthMm(read(idY)) : null;
     // The firmware reports 0, 0 for "nobody".
-    if (x === null || y === null || (x === 0 && y === 0) || (idActive && read(idActive)?.state === 'off')) continue;
+    if (x === null || y === null || (x === 0 && y === 0)) continue;
     found.push({ key: `${sensor.id}-${i}`, sensorId: sensor.id, at: toFloor(sensor, angle, { x, y }) });
   }
   return found;

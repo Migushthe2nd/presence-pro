@@ -69,7 +69,8 @@ class Home:
                 x, y = found[n - 1] if n <= len(found) else (0, 0)
                 values[f"sensor.{slug}_target_{n}_x"] = x
                 values[f"sensor.{slug}_target_{n}_y"] = y
-                values[f"binary_sensor.{slug}_target_{n}_active"] = "on" if n <= len(found) else "off"
+                # At the lower tracking levels the firmware sends positions, but says nobody is active.
+                values[f"binary_sensor.{slug}_target_{n}_active"] = "off"
             for entity_id, value in values.items():
                 unit = {"unit_of_measurement": "mm"} if entity_id[-2:] in ("_x", "_y") else {}
                 self.hass.states.async_set(entity_id, str(value) if sensor.online else "unavailable", unit)

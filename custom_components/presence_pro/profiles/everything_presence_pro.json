@@ -183,6 +183,7 @@
       "group": "Tracking Radar",
       "label": "Auto-Clear Stuck Targets",
       "controlType": "switch",
+      "description": "Restarts the radar when it keeps reporting exactly the same spot. Presence Pro ignores such a spot either way.",
       "required": false
     },
     "staleTargetResetTimeout": {
