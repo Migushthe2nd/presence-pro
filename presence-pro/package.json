@@ -1,7 +1,7 @@
 {
   "name": "presence-pro",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "scripts": {
     "dev": "bun dev/run.ts",
     "build": "vite build && esbuild server/index.ts --bundle --platform=node --target=node20 --outfile=dist/server.js",

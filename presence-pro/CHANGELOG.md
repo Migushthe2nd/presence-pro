@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- The message after an import now says to click a room before dragging it.
+
 ## 1.0.0
 
 First version. Rebuilt from the Everything Presence Zone Configurator around one map per floor.

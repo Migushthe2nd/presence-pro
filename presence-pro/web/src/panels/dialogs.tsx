@@ -213,7 +213,7 @@ export const importRooms = (floor: Floor, rooms: LegacyRoom[]): void => {
     missing > 0
       ? 'Rooms imported. The zones of an offline sensor can be loaded later, from the panel of that sensor.'
       : rooms.length > 1
-        ? 'Imported. Drag the rooms together: walls and doors line up by themselves.'
+        ? 'Imported. Click a room, then drag it into place: walls and doors line up by themselves.'
         : 'Imported.',
     missing > 0,
   );
