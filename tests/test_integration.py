@@ -13,7 +13,11 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, en
 from homeassistant.helpers.event import async_track_state_change_event
 from presence_sim.world import World, plan
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.presence_pro.const import DOMAIN
@@ -504,7 +508,7 @@ async def test_import_from_the_zone_configurator(
         "id": "", "segment": 1, "position": 1, "width": 900, "style": "sliding", "swing": "out", "hinge": "right",
     }  # fmt: skip
     assert [(f["typeId"], f["rotation"]) for f in first["furniture"]] == [("bed-double", -90)]
-    assert first["sensors"] == [{"id": sensor, "x": -1900, "y": 100, "rotation": -45}]
+    assert first["sensors"] == [{"id": sensor, "x": -1900, "y": 100, "rotation": -45, "settings": {}}]
     # The installation angle of 45 degrees makes up for the rotation, so only the place is added.
     zone, exclusion = first["zones"]
     assert (zone["name"], zone["type"], zone["areaId"], zone["offDelay"]) == ("Bed", "regular", bed.id, 3600)
@@ -513,8 +517,8 @@ async def test_import_from_the_zone_configurator(
     # Without an area with its name, a room gets the one of its sensor.
     assert other["rooms"][0]["areaId"] == kitchen.id
     assert [(z["name"], z["type"], z["offDelay"]) for z in other["zones"]] == [
-        ("Zone 1", "regular", 15),
-        ("Exclusion 1", "exclusion", 15),
+        ("Zone 1", "regular", None),
+        ("Exclusion 1", "exclusion", None),
     ]
     # Two metres wide, in metres on the sensor, and turned like the sensor.
     corners = [(p["x"], p["y"]) for p in other["zones"][0]["points"]]
@@ -532,7 +536,7 @@ async def test_import_from_a_pro(hass: HomeAssistant, home: Home, commands: Comm
     slug, ceiling = "living_room_sensor", home.ids["sofa_sensor"]
     dr.async_get(hass)
     for name, value in (
-        ("Tracking Presence Timeout", "60"), ("Zone 1 Timeout", "300"), ("Tracking Sensor Angle", "0"),
+        ("Tracking Presence Timeout", "15"), ("Zone 1 Timeout", "300"), ("Tracking Sensor Angle", "0"),
         ("Zone 1 Start X", "0"), ("Zone 1 End X", "1000"), ("Zone 1 Start Y", "0"), ("Zone 1 End Y", "500"),
         ("Exclusion Zone 1 Start X", "0"), ("Exclusion Zone 1 End X", "300"),
         ("Exclusion Zone 1 Start Y", "0"), ("Exclusion Zone 1 End Y", "300"),
@@ -545,7 +549,7 @@ async def test_import_from_a_pro(hass: HomeAssistant, home: Home, commands: Comm
     (old_files / "devices" / f"{home.ids[slug]}.json").write_text("{")
     await start(hass)
     first, second = await commands("import")
-    assert first["floor"]["rooms"][0]["offDelay"] == 60
+    assert first["floor"]["rooms"][0]["offDelay"] == 15
     assert [(z["name"], z["type"]) for z in first["floor"]["zones"]] == [
         ("Zone 1", "regular"),
         ("Exclusion 1", "exclusion"),
@@ -561,6 +565,102 @@ async def test_import_from_a_pro(hass: HomeAssistant, home: Home, commands: Comm
     entities.async_update_entity(unused.entity_id, disabled_by=er.RegistryEntryDisabler.USER)
     await hass.async_block_till_done()
     assert [z["name"] for z in (await commands("import"))[0]["floor"]["zones"]] == ["Zone 2"]
+
+
+async def test_shared_delays(hass: HomeAssistant, home: Home, commands: Commands) -> None:
+    await start(hass)
+    old = plan(home.ids)
+    for room in old["floors"][0]["rooms"]:
+        room |= {"offDelay": 15, "hold": 0}
+    old["floors"][0]["rooms"][0]["offDelay"] = 60
+    # A plan from before they were shared. Everything keeps working the way it did.
+    new = parse_plan(old)
+    assert new["delays"] == {"offDelay": 15, "hold": 120}
+    assert [(r["offDelay"], r["hold"]) for r in new["floors"][0]["rooms"]][:2] == [(60, 0), (None, 0)]
+    # Set by someone now, even when it is the same as the shared one.
+    new["floors"][0]["rooms"][0]["offDelay"] = 15
+    new["delays"]["offDelay"] = 40
+    assert parse_plan(new) == new
+    await apply(commands, new)
+    names = [r["name"].lower().replace(" ", "_") for r in new["floors"][0]["rooms"]]
+    assert names[:2] == ["living_room", "kitchen"]
+    await home.wait(3, (1500, 1200), (7000, 2000))
+    await home.wait(25)
+    assert state(hass, "binary_sensor.living_room_occupancy") == "off"
+    assert state(hass, "binary_sensor.kitchen_occupancy") == "on"
+    await home.wait(20)
+    assert state(hass, "binary_sensor.kitchen_occupancy") == "off"
+
+
+async def test_settings_of_the_sensors(hass: HomeAssistant, home: Home, commands: Commands) -> None:
+    speeds = {"options": ["Faster (0.1s)", "Fast (0.2s)"]}
+    slugs = list(home.world.sensors)
+    ids: dict[str, dict[str, str]] = {}
+    for slug in slugs:
+        ids[slug] = {}
+        for domain, name, value in (
+            ("select", "Update Speed", "Fast (0.2s)"),
+            ("switch", "Stale Target Reset", "off"),
+            ("number", "Stale Target Reset Timeout", "5.0"),
+            ("select", "Tracking Behaviour", "Targets Position "),
+        ):
+            home.store(slug, domain, name, value)
+            entries = er.async_entries_for_device(er.async_get(hass), home.ids[slug])
+            ids[slug][name] = next(e.entity_id for e in entries if e.original_name == name)
+        hass.states.async_set(ids[slug]["Update Speed"], "Fast (0.2s)", speeds)
+    calls = [
+        async_mock_service(hass, *action)
+        for action in (("select", "select_option"), ("switch", "turn_on"), ("number", "set_value"))
+    ]
+
+    def sent() -> list[dict[str, Any]]:
+        found = [dict(c.data) for service in calls for c in service]
+        for service in calls:
+            service.clear()
+        return found
+
+    await start(hass)
+    new = parse_plan(plan(home.ids))
+    placed = {s["id"]: s for s in new["floors"][0]["sensors"]}
+    await apply(commands, new)
+    await home.wait(6)
+    assert sent() == []
+
+    first, second, *others = slugs
+    new["settings"] = {"updateSpeed": "Faster (0.1s)", "staleTargetResetTimeout": 5}
+    # One keeps what it has, and gets something the others do not have.
+    placed[home.ids[first]]["settings"] = {"updateSpeed": "Fast (0.2s)", "staleTargetReset": True}
+    hass.states.async_set(ids[second]["Update Speed"], "unavailable")
+    await commands("plan/save", plan=new, revision=(await commands("plan/get"))["revision"])
+    await home.wait(6)
+    assert sent() == []
+    await commands("plan/apply", revision=(await commands("plan/get"))["revision"])
+    await home.wait(6)
+    faster = [{"entity_id": ids[s]["Update Speed"], "option": "Faster (0.1s)"} for s in others]
+    assert sent() == [*faster, {"entity_id": ids[first]["Stale Target Reset"]}]
+
+    # A sensor that does not take it is not asked over and over. One that was off gets it when it is back.
+    hass.states.async_set(ids[second]["Update Speed"], "Fast (0.2s)", speeds)
+    await home.wait(12)
+    assert sent() == [{"entity_id": ids[second]["Update Speed"], "option": "Faster (0.1s)"}]
+    # Changed by something else, for example on the page of the sensor, right after it got the value.
+    hass.states.async_set(ids[second]["Update Speed"], "Faster (0.1s)", speeds)
+    await home.wait(0.5)
+    hass.states.async_set(ids[second]["Update Speed"], "Fast (0.2s)", speeds)
+    hass.states.async_set(ids[second]["Stale Target Reset Timeout"], "9.0")
+    hass.states.async_set(ids[second]["Tracking Behaviour"], "None")
+    await home.wait(6)
+    assert sent() == [
+        {"entity_id": ids[second]["Update Speed"], "option": "Faster (0.1s)"},
+        {"entity_id": ids[second]["Stale Target Reset Timeout"], "value": 5},
+    ]
+    # Not something this sensor offers.
+    new["settings"] = {"updateSpeed": "Warp"}
+    await apply(commands, new)
+    await home.wait(6)
+    assert sent() == [{"entity_id": ids[first]["Stale Target Reset"]}]
+    new["settings"] = {"maxDistance": 100, "updateSpeed": [1]}
+    assert await commands("plan/save", plan=new, revision=0) == "invalid_format"
 
 
 async def test_import_without_usable_files(hass: HomeAssistant, commands: Commands, old_files: Path) -> None:

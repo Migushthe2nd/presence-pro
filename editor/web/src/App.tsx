@@ -4,6 +4,7 @@ import { dist } from '../../shared/geometry';
 import type { Floor, Pt } from '../../shared/plan';
 import { Canvas, finishDraft } from './canvas/Canvas';
 import { closeHistory, historyStore, openHistory } from './history';
+import { calibrationStore, removeLastSpot } from './calibrate';
 import { useChanges } from './changes';
 import { liveStore, targetsNow } from './liveStore';
 import { zoneTypeLabel } from './ops';
@@ -13,13 +14,15 @@ import { Icon, IconButton, Menu, Toggle, type IconName } from './panels/controls
 import { ApplyDialog, FloorsDialog, FurnitureDialog, ImportDialog } from './panels/dialogs';
 import { CalibrateHint } from './panels/CalibratePanel';
 import { HistoryBar } from './panels/HistoryBar';
-import { LayoutPanel, useUnplaced } from './panels/LayoutPanel';
+import { LayoutPanel } from './panels/LayoutPanel';
 import { LivePanel } from './panels/LivePanel';
+import { SensorsPanel, useUnplaced } from './panels/SensorsPanel';
 import { ZonesPanel } from './panels/ZonesPanel';
 
 const MODES: Array<{ id: Mode; label: string }> = [
   { id: 'live', label: 'Live' },
   { id: 'layout', label: 'Layout' },
+  { id: 'sensors', label: 'Sensors' },
   { id: 'zones', label: 'Zones' },
 ];
 
@@ -53,6 +56,8 @@ const TopBar = ({ floor, onMenu }: { floor: Floor; onMenu: () => void }) => {
   const canRedo = planStore.use((s) => s.future.length > 0);
   const { mode, coverage, furniture, snap, trails, raw, menuButton } = uiStore.use((s) => s);
   const pending = useChanges().length;
+  const calibrating = uiStore.use((s) => s.tool.kind === 'calibrate');
+  const spot = calibrationStore.use((s) => s.spots.length > 0 && !s.busy);
   const file = useRef<HTMLInputElement>(null);
   return (
     <header className="topbar">
@@ -91,8 +96,9 @@ const TopBar = ({ floor, onMenu }: { floor: Floor; onMenu: () => void }) => {
       </span>
       {mode !== 'live' && (
         <>
-          <IconButton icon="undo" label="Undo" onClick={undo} disabled={!canUndo} />
-          <IconButton icon="redo" label="Redo" onClick={redo} disabled={!canRedo} />
+          {/* The spots belong to the plan as it is now, so only the last spot can be undone. */}
+          <IconButton icon="undo" label={calibrating ? 'Remove the last spot' : 'Undo'} onClick={calibrating ? removeLastSpot : undo} disabled={calibrating ? !spot : !canUndo} />
+          <IconButton icon="redo" label="Redo" onClick={redo} disabled={calibrating || !canRedo} />
         </>
       )}
       {pending > 0 && (
@@ -185,7 +191,13 @@ const ToolRail = ({ floor }: { floor: Floor }) => {
             <Icon name="sofa" />
             <span>Furniture</span>
           </button>
-          {unplaced.length > 0 && <ToolButton icon="sensor" label="Sensor" tool={{ kind: 'sensor', sensorId: unplaced[0].id }} active={tool.kind === 'sensor'} />}
+        </>
+      )}
+      {mode === 'sensors' && (
+        <>
+          <ToolButton icon="cursor" label="Select" tool={{ kind: 'select' }} active={tool.kind === 'select'} />
+          {unplaced.length > 0 && <ToolButton icon="sensor" label="Place" tool={{ kind: 'sensor', sensorId: unplaced[0].id }} active={tool.kind === 'sensor'} />}
+          {floor.sensors.length > 0 && floor.rooms.length > 0 && <ToolButton icon="target" label="Calibrate" tool={{ kind: 'calibrate', sensorId: null }} active={tool.kind === 'calibrate'} />}
         </>
       )}
       {mode === 'zones' && (
@@ -238,7 +250,7 @@ const ToolHint = ({ floor }: { floor: Floor }) => {
   const draft = uiStore.use((s) => s.draft);
   const unplaced = useUnplaced();
   if (tool.kind === 'select') return null;
-  if (tool.kind === 'calibrate') return <CalibrateHint floor={floor} />;
+  if (tool.kind === 'calibrate') return <CalibrateHint floor={floor} sensorId={tool.sensorId} />;
   const thing = tool.kind === 'draw' ? (tool.what === 'room' ? 'room' : zoneTypeLabel(tool.what).toLowerCase()) : '';
   const text = {
     draw: tool.kind === 'draw' && tool.shape === 'box' ? `Drag from corner to corner to draw the ${thing}.` : draft.length < 3 ? `Click each corner of the ${thing}.` : 'Click the first corner, or press Finish.',
@@ -352,6 +364,11 @@ export const App = ({ onMenu }: { onMenu: () => void }) => {
     if (historyOpen && window.innerWidth <= 760) setPanelOpen(false);
   }, [historyOpen]);
 
+  const calibrating = uiStore.use((s) => s.tool.kind === 'calibrate');
+  useEffect(() => {
+    if (window.innerWidth <= 760) setPanelOpen(!calibrating);
+  }, [calibrating]);
+
   if (!loaded || !floor) {
     return (
       <div className="loading">
@@ -382,6 +399,7 @@ export const App = ({ onMenu }: { onMenu: () => void }) => {
         <div className="panel">
           {mode === 'live' && <LivePanel floor={floor} />}
           {mode === 'layout' && <LayoutPanel floor={floor} />}
+          {mode === 'sensors' && <SensorsPanel floor={floor} />}
           {mode === 'zones' && <ZonesPanel floor={floor} />}
         </div>
       </aside>

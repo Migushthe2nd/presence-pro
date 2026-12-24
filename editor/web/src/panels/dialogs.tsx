@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Floor } from '../../../shared/plan';
+import type { Delays, Floor, PlacedSensor } from '../../../shared/plan';
 import type { ImportedRoom } from '../../../shared/protocol';
 import { api, friendlyName } from '../api';
 import { useChanges, type Change } from '../changes';
@@ -7,6 +7,7 @@ import { FURNITURE_CATALOG, FURNITURE_GROUPS } from '../furniture/catalog';
 import { furnitureShapes } from '../furniture/icons';
 import { liveStore } from '../liveStore';
 import * as ops from '../ops';
+import { settingChanges, showValue } from '../settings';
 import { addFloor, applyPlan, editFloor, editPlan, planStore } from '../planStore';
 import { newId } from '../store';
 import { notify, setMode, setTool, showFloor, uiStore } from '../ui';
@@ -40,6 +41,10 @@ const UsedBy = ({ id }: { id: string }) => {
 
 const ChangeRow = ({ change }: { change: Change }) => {
   const sensor = liveStore.use((s) => (change.kind === 'sensor' ? s.sensors?.find((i) => i.id === change.id)?.name : undefined));
+  const plan = planStore.use((s) => s.plan)!;
+  const live = liveStore.use((s) => s);
+  const placed = change.kind === 'sensor' && change.what !== 'remove' && plan.floors.flatMap((f) => f.sensors).find((s) => s.id === change.id);
+  const info = live.sensors?.find((i) => i.id === change.id);
   const entities = change.kind === 'floor' || change.kind === 'room' || change.kind === 'zone';
   return (
     <li>
@@ -47,6 +52,13 @@ const ChangeRow = ({ change }: { change: Change }) => {
       <span>
         {KIND[change.kind]} {change.name ?? sensor ?? 'that is not in Home Assistant'}
         {change.how.length > 0 && <small>{change.how.join(', ')}</small>}
+        {placed && info && settingChanges(plan, placed, info, live.states).map((c) => (
+          <small key={c.key}>
+            {c.label}: {c.from === null ? '' : `${showValue(c.from, c.unit)} → `}
+            {showValue(c.to, c.unit)}
+            {c.from === null && ', once it is back online'}
+          </small>
+        ))}
         {change.what === 'remove' && entities && (
           <>
             <small>Its entities disappear from Home Assistant.</small>
@@ -197,6 +209,20 @@ export const FloorsDialog = () => {
 
 const placedSensors = (): Set<string> => new Set(planStore.get().plan?.floors.flatMap((f) => f.sensors.map((s) => s.id)));
 
+/** With what it has now as its own settings, where that differs from the ones all sensors share. */
+const keepingItsSettings = (sensor: PlacedSensor): PlacedSensor => {
+  const { sensors, states } = liveStore.get();
+  const info = sensors?.find((i) => i.id === sensor.id);
+  const known = (info ? settingChanges(planStore.get().plan!, sensor, info, states) : []).filter((d) => d.from !== null);
+  return known.length > 0 ? { ...sensor, settings: Object.fromEntries(known.map((d) => [d.key, d.from])) } : sensor;
+};
+
+/** An imported delay only counts as its own when it differs from the shared one. */
+const sharingDelays = (floor: Floor, { offDelay }: Delays): Floor => {
+  const share = <T extends { offDelay: number | null }>(item: T): T => (item.offDelay === offDelay ? { ...item, offDelay: null } : item);
+  return { ...floor, rooms: floor.rooms.map(share), zones: floor.zones.map(share) };
+};
+
 export const ImportDialog = ({ floor }: { floor: Floor }) => {
   const [rooms, setRooms] = useState<ImportedRoom[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -211,9 +237,14 @@ export const ImportDialog = ({ floor }: { floor: Floor }) => {
       (e: Error) => setError(e.message),
     );
   }, []);
+  const [share, setShare] = useState(false);
+  const sharesSettings = planStore.use((s) => Object.keys(s.plan!.settings).length > 0);
   const list = rooms?.filter((r) => chosen.has(r.floor.id)) ?? [];
+  const differ = list.some((r) => r.floor.sensors.some((s) => !placed.has(s.id) && keepingItsSettings(s) !== s));
   const add = () => {
-    editFloor(floor.id, (f) => ops.addBeside(f, list.map((r) => r.floor), placedSensors()));
+    const { delays } = planStore.get().plan!;
+    const imported = list.map((r) => ({ ...sharingDelays(r.floor, delays), sensors: share ? r.floor.sensors : r.floor.sensors.map(keepingItsSettings) }));
+    editFloor(floor.id, (f) => ops.addBeside(f, imported, placedSensors()));
     setMode('layout');
     uiStore.set({ dialog: null, fit: uiStore.get().fit + 1 });
     notify(list.length > 1 ? 'Imported. Click a room, then drag it into place: walls and doors line up by themselves.' : 'Imported.');
@@ -225,7 +256,7 @@ export const ImportDialog = ({ floor }: { floor: Floor }) => {
     if (placed.has(sensor.id)) return 'Its sensor is already on the plan, so only the room is copied';
     const first = list.find((r) => r.floor.sensors[0]?.id === sensor.id);
     if (first && first !== room) return `Its sensor goes to ${first.floor.name}, so only the room is copied`;
-    if (room.problem === 'offline') return 'Its sensor is offline, so its zones cannot be copied now';
+    if (room.problem === 'offline') return `Its sensor is offline, so its zones cannot be copied now${sharesSettings ? ', and it gets your settings for all sensors when it is back' : ''}`;
     const zones = room.floor.zones.length;
     return `With its sensor and ${zones} zone${zones === 1 ? '' : 's'}`;
   };
@@ -240,7 +271,7 @@ export const ImportDialog = ({ floor }: { floor: Floor }) => {
       }
     >
       <p>
-        Copies rooms, doors, furniture, sensors and zones from the Everything Presence Zone Configurator to {floor.name}. Nothing changes there or on your sensors.
+        Copies rooms, doors, furniture, sensors and zones from the Everything Presence Zone Configurator to {floor.name}. Nothing changes there.
       </p>
       {error && <p className="problem">{error}</p>}
       {!error && rooms === null && <p className="hint">Looking…</p>}
@@ -254,6 +285,7 @@ export const ImportDialog = ({ floor }: { floor: Floor }) => {
           onChange={(yes) => setChosen((old) => new Set(yes ? [...old, room.floor.id] : [...old].filter((id) => id !== room.floor.id)))}
         />
       ))}
+      {differ && <Toggle label="Use your settings for all sensors" hint="Otherwise these sensors keep the ones they have, as their own." checked={share} onChange={setShare} />}
       {rooms && rooms.length > 1 && (
         <p className="hint">The rooms are put side by side. Drag them to where they really are before you press Apply, because Presence Pro follows people from room to room.</p>
       )}

@@ -31,10 +31,10 @@ export interface Room {
   doors: Door[];
   /** Home Assistant area for its device, or null to leave that alone. */
   areaId: string | null;
-  /** Seconds to stay occupied after someone was lost there. */
-  offDelay: number;
-  /** Minutes to keep someone who was lost while sitting still, and was not seen leaving. */
-  hold: number;
+  /** Seconds to stay occupied after someone was lost there, or null for the one all rooms and zones share. */
+  offDelay: number | null;
+  /** Minutes to keep someone who was lost while sitting still, and was not seen leaving, or null for the shared one. */
+  hold: number | null;
 }
 
 export interface Furniture {
@@ -49,6 +49,12 @@ export interface Furniture {
   mirrored: boolean;
 }
 
+/** Settings on the sensors that can be the same everywhere. All others belong to one place or one device. */
+export const SHARED_SETTINGS = ['updateSpeed', 'targetUpdateRate', 'trackingBehaviour', 'staleTargetReset', 'staleTargetResetTimeout'] as const;
+export type SharedSetting = (typeof SHARED_SETTINGS)[number];
+export type SettingValue = string | number | boolean;
+export type SensorSettings = Partial<Record<SharedSetting, SettingValue>>;
+
 export interface PlacedSensor {
   /** Home Assistant device id. */
   id: string;
@@ -56,6 +62,8 @@ export interface PlacedSensor {
   y: number;
   /** Degrees clockwise; 0 looks down the page (+y). */
   rotation: number;
+  /** Its own values, instead of those all sensors share. */
+  settings: SensorSettings;
 }
 
 export interface Zone {
@@ -64,7 +72,7 @@ export interface Zone {
   type: ZoneType;
   points: Pt[];
   areaId: string | null;
-  offDelay: number;
+  offDelay: number | null;
   /** Exclusions only: the sensors that ignore this area, or null for all of them. */
   sensorIds: string[] | null;
 }
@@ -78,8 +86,17 @@ export interface Floor {
   zones: Zone[];
 }
 
+export interface Delays {
+  offDelay: number;
+  hold: number;
+}
+
 export interface Plan {
   version: 2;
+  /** For every room and zone without its own. */
+  delays: Delays;
+  /** What Presence Pro keeps the same on all sensors. It leaves settings that are not here alone. */
+  settings: SensorSettings;
   floors: Floor[];
 }
 
@@ -140,15 +157,31 @@ const outline = (value: unknown, path: string, max: number): Pt[] => {
   return points.length >= 3 ? points : fail(path, 'needs at least 3 points');
 };
 
-const inArea = (value: Record<string, unknown>, path: string) => ({
-  areaId: value.areaId == null ? null : text(value.areaId, `${path}.areaId`),
-  offDelay: value.offDelay === undefined ? DEFAULT_OFF_DELAY : num(value.offDelay, `${path}.offDelay`, 0, MAX_OFF_DELAY),
-});
+const settings = (value: unknown, path: string): SensorSettings => {
+  const found = value === undefined ? {} : obj(value, path);
+  return Object.fromEntries(
+    SHARED_SETTINGS.filter((key) => found[key] !== undefined).map((key) => {
+      const setting = found[key];
+      return [key, typeof setting === 'boolean' ? setting : typeof setting === 'number' ? num(setting, `${path}.${key}`, 0) : id(setting, `${path}.${key}`)];
+    }),
+  );
+};
 
 /** Check a plan from a file and return only known fields. Throws PlanError with a readable path. */
 export const parsePlan = (value: unknown): Plan => {
   const root = obj(value, 'plan');
   if (root.version !== 2) fail('plan.version', 'must be 2');
+  // Before they were shared, every room and zone had these unless someone changed them.
+  const old = root.delays === undefined;
+  const shared = old ? {} : obj(root.delays, 'plan.delays');
+  const delay = (v: unknown, path: string, max: number, usual: number): number | null => {
+    const own = v == null ? null : num(v, path, 0, max);
+    return old && own === usual ? null : own;
+  };
+  const inArea = (item: Record<string, unknown>, path: string) => ({
+    areaId: item.areaId == null ? null : text(item.areaId, `${path}.areaId`),
+    offDelay: delay(item.offDelay, `${path}.offDelay`, MAX_OFF_DELAY, DEFAULT_OFF_DELAY),
+  });
   const ids = new Set<string>();
   const sensorIds = new Set<string>();
   const unique = (v: unknown, path: string): string => {
@@ -170,6 +203,7 @@ export const parsePlan = (value: unknown): Plan => {
         x: num(sensor.x, `${p}.x`),
         y: num(sensor.y, `${p}.y`),
         rotation: num(sensor.rotation, `${p}.rotation`, -360, 360),
+        settings: settings(sensor.settings, `${p}.settings`),
       };
     });
     return {
@@ -197,7 +231,7 @@ export const parsePlan = (value: unknown): Plan => {
               hinge: oneOf(door.hinge, `${q}.hinge`, ['left', 'right'] as const),
             };
           }),
-          hold: room.hold === undefined ? DEFAULT_HOLD : num(room.hold, `${p}.hold`, 0, MAX_HOLD),
+          hold: delay(room.hold, `${p}.hold`, MAX_HOLD, DEFAULT_HOLD),
           ...inArea(room, p),
         };
       }),
@@ -228,5 +262,13 @@ export const parsePlan = (value: unknown): Plan => {
       }),
     };
   });
-  return { version: 2, floors };
+  return {
+    version: 2,
+    delays: {
+      offDelay: delay(shared.offDelay, 'plan.delays.offDelay', MAX_OFF_DELAY, DEFAULT_OFF_DELAY) ?? DEFAULT_OFF_DELAY,
+      hold: delay(shared.hold, 'plan.delays.hold', MAX_HOLD, DEFAULT_HOLD) ?? DEFAULT_HOLD,
+    },
+    settings: settings(root.settings, 'plan.settings'),
+    floors,
+  };
 };

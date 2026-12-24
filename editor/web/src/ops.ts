@@ -152,11 +152,13 @@ export const rectangle = (a: Pt, b: Pt): Pt[] => {
 /** Smallest first: a small room drawn over a large one is a room of its own, like in Home Assistant. */
 const bySize = (rooms: Room[]): Room[] => rooms.toSorted((a, b) => Math.abs(signedArea(a.points)) - Math.abs(signedArea(b.points)));
 
+/** A small room drawn over a large one is a room of its own. */
+export const roomAt = (floor: Floor, p: Pt): Room | undefined => bySize(floor.rooms).find((r) => inPolygon(p, r.points));
+
 /** The room a sensor looks into. Sensors hang on walls, so test a point just in front of it. */
 export const roomOfSensor = (floor: Floor, sensor: PlacedSensor): Room | undefined => {
   const ahead = facing(sensor.rotation);
-  const probe = { x: sensor.x + ahead.x * 300, y: sensor.y + ahead.y * 300 };
-  return bySize(floor.rooms).find((r) => inPolygon(probe, r.points));
+  return roomAt(floor, { x: sensor.x + ahead.x * 300, y: sensor.y + ahead.y * 300 });
 };
 
 export interface RoomContents {

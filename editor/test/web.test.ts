@@ -3,18 +3,20 @@ import { coverageOf, inPolygon, labelPoint, rotate, selfIntersects, toFloor } fr
 import { emptyFloor, parsePlan, type Floor, type Plan, type Room } from '../shared/plan';
 import type { SensorInfo, ServerMessage } from '../shared/protocol';
 import { setHass } from '../web/src/api';
-import { canSee, fitSensor, snapToDoor, type Spot } from '../web/src/calibrate';
+import { canSee, fitSensor, nextPlace, placesOn, problemOf, type Spot } from '../web/src/calibrate';
 import { changesBetween } from '../web/src/changes';
 import { placeSensor } from '../web/src/create';
 import { connectLive, lengthMm, liveStore, settingsToFix, targetsNow, targetsOf, type LiveState } from '../web/src/liveStore';
 import * as ops from '../web/src/ops';
 import { applyPlan, editFloor, keepMine, loadPlan, loadTheirs, planStore, saveNow, undo } from '../web/src/planStore';
+import { settingChanges, showValue, valueOf } from '../web/src/settings';
 import { snap } from '../web/src/snap';
+import { canEdit, setMode } from '../web/src/ui';
 
 const room = (over: Partial<Room> = {}): Room => ({
   id: 'r1', name: 'Room', material: 'none', points: ops.rectangle({ x: 0, y: 0 }, { x: 4000, y: 3000 }),
   doors: [{ id: 'd1', segment: 2, position: 0.25, width: 800, style: 'single', swing: 'in', hinge: 'left' }],
-  areaId: null, offDelay: 15, hold: 120, ...over,
+  areaId: null, offDelay: null, hold: null, ...over,
 });
 const floor = (over: Partial<Floor> = {}): Floor => ({
   ...emptyFloor('f', 'Home'),
@@ -23,10 +25,11 @@ const floor = (over: Partial<Floor> = {}): Floor => ({
     { id: 'in', typeId: 'desk', x: 1000, y: 1000, width: 100, depth: 100, rotation: 0, mirrored: false },
     { id: 'out', typeId: 'desk', x: 9000, y: 1000, width: 100, depth: 100, rotation: 0, mirrored: false },
   ],
-  sensors: [{ id: 's1', x: 0, y: 0, rotation: -45 }],
-  zones: [{ id: 'z1', name: 'Desk', type: 'regular', areaId: null, offDelay: 15, sensorIds: null, points: ops.rectangle({ x: 500, y: 500 }, { x: 1500, y: 1500 }) }],
+  sensors: [{ id: 's1', x: 0, y: 0, rotation: -45, settings: {} }],
+  zones: [{ id: 'z1', name: 'Desk', type: 'regular', areaId: null, offDelay: null, sensorIds: null, points: ops.rectangle({ x: 500, y: 500 }, { x: 1500, y: 1500 }) }],
   ...over,
 });
+const planOf = (f: Floor, over: Partial<Plan> = {}): Plan => ({ version: 2, delays: { offDelay: 15, hold: 120 }, settings: {}, floors: [f], ...over });
 const info = (id = 's1', over: Partial<SensorInfo> = {}): SensorInfo => ({
   id, name: id, area: null, model: '', firmware: null, fovDeg: 120, maxRangeMm: 6000, targets: 3, disabled: [], settings: [],
   entities: { target1X: 'x1', target1Y: 'y1', target1Active: 'a1' }, ...over,
@@ -76,18 +79,18 @@ test('imported rooms are put side by side with everything in them, and a sensor 
     ...emptyFloor(id, id),
     rooms: [room({ id: `${id}-room`, points: ops.rectangle({ x, y: 500 }, { x: x + 2000, y: 3500 }), doors: [] })],
     furniture: [{ ...floor().furniture[0], id: `${id}-desk`, x: x + 5000 }],
-    sensors: [{ id: sensor, x, y: 500, rotation: -45 }],
+    sensors: [{ id: sensor, x, y: 500, rotation: -45, settings: {} }],
     zones: [{ ...floor().zones[0], id: `${id}-zone`, points: ops.rectangle({ x: x - 300, y: 500 }, { x: x + 700, y: 1500 }) }],
   });
   const alone = ops.addBeside(emptyFloor('f', 'Home'), [at('a', -2000, 's1'), at('b', 700, 's1')], new Set());
   expect(alone.rooms.map((r) => r.points[0])).toEqual([{ x: 0, y: 0 }, { x: 3000, y: 0 }]);
   expect(alone.furniture.map((f) => f.x)).toEqual([5000, 8000]);
-  expect(alone.sensors).toEqual([{ id: 's1', x: 0, y: 0, rotation: -45 }]);
+  expect(alone.sensors).toEqual([{ id: 's1', x: 0, y: 0, rotation: -45, settings: {} }]);
   expect(alone.zones.map((z) => [z.id, z.points[0].x])).toEqual([['a-zone', -300]]);
   const more = ops.addBeside(floor(), [at('a', -2000, 's1'), at('b', 0, 's2')], new Set(['s1']));
   expect(more.rooms.map((r) => r.points[0].x)).toEqual([0, 5000, 8000]);
   expect(more.sensors.map((s) => s.id)).toEqual(['s1', 's2']);
-  expect(() => parsePlan({ version: 2, floors: [more] })).not.toThrow();
+  expect(() => parsePlan(planOf(more))).not.toThrow();
 });
 
 describe('sensors and zones', () => {
@@ -109,7 +112,7 @@ describe('sensors and zones', () => {
     expect(ops.roomOfSensor(inner, inner.sensors[0])?.id).toBe('small');
   });
   test('a sensor cannot be placed twice', () => {
-    planStore.set({ plan: { version: 2, floors: [floor()] } });
+    planStore.set({ plan: planOf(floor()) });
     placeSensor(floor({ sensors: [] }), 's1', { x: 1000, y: 0 }, 400);
     expect(planStore.get().plan!.floors[0].sensors).toHaveLength(1);
   });
@@ -143,6 +146,28 @@ describe('sensors and zones', () => {
   });
 });
 
+test('tells what Apply changes on a sensor', () => {
+  const setting = (key: string, control: 'select' | 'switch' | 'number') => ({ key, label: key, group: '', control, description: null });
+  const sensor = info('s1', {
+    entities: { updateSpeed: 'v', staleTargetReset: 's', staleTargetResetTimeout: 't', maxDistance: 'd' },
+    settings: [setting('updateSpeed', 'select'), setting('staleTargetReset', 'switch'), setting('staleTargetResetTimeout', 'number'), setting('maxDistance', 'number')],
+  });
+  const states = { v: { state: 'Fast', options: ['Fast', 'Slow'] }, s: { state: 'off' }, t: { state: '5.0', unit: 's' }, d: { state: '600' } };
+  const changes = (settings: Plan['settings'], own: Plan['settings'] = {}, now: typeof states = states) =>
+    settingChanges(planOf(floor(), { settings }), { ...floor().sensors[0], settings: own }, sensor, now).map((c) => `${c.key}: ${c.from === null ? '?' : showValue(c.from, c.unit)} > ${showValue(c.to, c.unit)}`);
+  expect(changes({})).toEqual([]);
+  expect(changes({ updateSpeed: 'Fast', staleTargetReset: false, staleTargetResetTimeout: 5 })).toEqual([]);
+  expect(changes({ updateSpeed: 'Slow', staleTargetReset: true, staleTargetResetTimeout: 7 })).toEqual(['updateSpeed: Fast > Slow', 'staleTargetReset: Off > On', 'staleTargetResetTimeout: 5 s > 7 s']);
+  expect(changes({ updateSpeed: 'Slow', staleTargetReset: true }, { updateSpeed: 'Fast' })).toEqual(['staleTargetReset: Off > On']);
+  expect(['light', 'switch'].map((control) => valueOf({ ...setting('led', 'switch'), control: control as 'light' }, { state: 'on' }))).toEqual([true, true]);
+  // Not offered by this model, and offline.
+  expect(changes({ updateSpeed: 'Warp' })).toEqual([]);
+  expect(changes({ updateSpeed: 'Slow' }, {}, { ...states, v: { state: 'unavailable', options: ['Fast', 'Slow'] } })).toEqual(['updateSpeed: ? > Slow']);
+  // The same as Home Assistant sends: within the limits, and not for a difference that cannot be set.
+  const timeout = (wanted: number) => changes({ staleTargetResetTimeout: wanted }, {}, { ...states, t: { state: '5.0', unit: 's', min: 1, max: 60, step: 1 } as (typeof states)['t'] });
+  expect([timeout(5.3), timeout(90)]).toEqual([[], ['staleTargetResetTimeout: 5 s > 60 s']]);
+});
+
 test('snapping lines up each direction on its own, else uses the grid', () => {
   const s = snap([{ x: 1012, y: 333 }], { xs: [1000, 5000], ys: [900] }, 30, 50);
   expect(s).toEqual({ delta: { x: -12, y: 17 }, x: 1000, y: null });
@@ -166,7 +191,7 @@ describe('geometry', () => {
 });
 
 describe('a plan from a file', () => {
-  const plan = (): Plan => ({ version: 2, floors: [floor()] });
+  const plan = (): Plan => planOf(floor());
   test('comes back the same, with defaults for what is missing', () => {
     expect(parsePlan(JSON.parse(JSON.stringify(plan())))).toEqual(plan());
     const bare = JSON.parse(JSON.stringify(plan()));
@@ -174,6 +199,15 @@ describe('a plan from a file', () => {
     delete bare.floors[0].rooms[0].hold;
     delete bare.floors[0].zones[0].sensorIds;
     expect(parsePlan(bare)).toEqual(plan());
+  });
+  test('from before delays were shared keeps working the same', () => {
+    const { delays, settings, ...old } = JSON.parse(JSON.stringify(planOf(floor({ rooms: [room({ offDelay: 15, hold: 0 })], zones: [{ ...floor().zones[0], offDelay: 60 }] }))));
+    expect(parsePlan(old)).toEqual(planOf(floor({ rooms: [room({ hold: 0 })], zones: [{ ...floor().zones[0], offDelay: 60 }] })));
+    // The same number, but now someone chose it.
+    const chosen = planOf(floor({ rooms: [room({ offDelay: 15 })] }), { delays: { offDelay: 30, hold: 60 }, settings: { updateSpeed: 'Position ', staleTargetReset: false } });
+    expect(parsePlan(JSON.parse(JSON.stringify(chosen)))).toEqual(chosen);
+    expect(parsePlan({ ...chosen, settings: { maxDistance: 1 } }).settings).toEqual({});
+    expect(() => parsePlan({ ...chosen, settings: { updateSpeed: [] } })).toThrow('text');
   });
   test('is refused when something is wrong', () => {
     const broken = (change: (p: any) => void) => () => {
@@ -189,7 +223,7 @@ describe('a plan from a file', () => {
 });
 
 describe('what Apply would change', () => {
-  const plan = (f: Floor): Plan => ({ version: 2, floors: [f] });
+  const plan = planOf;
   test('only things that matter to Home Assistant', () => {
     const f = floor();
     const cosmetic = { ...f, furniture: [], rooms: [{ ...f.rooms[0], material: 'tile', doors: [{ ...f.rooms[0].doors[0], swing: 'out' as const }] }] };
@@ -200,6 +234,11 @@ describe('what Apply would change', () => {
     expect(changesBetween(plan(f), plan({ ...f, name: 'New' }))).toEqual([{ kind: 'floor', id: 'f', name: 'New', what: 'change', how: ['name'] }]);
     expect(changesBetween(plan(emptyFloor('f', 'Home')), plan(emptyFloor('f', 'New')))).toEqual([]);
     expect(changesBetween(plan(emptyFloor('f', 'Home')), plan({ ...f, sensors: [], zones: [] })).map((c) => [c.what, c.kind])).toEqual([['add', 'floor'], ['add', 'room']]);
+  });
+  test('a shared value only counts for those without their own', () => {
+    const f = floor({ rooms: [room(), room({ id: 'r2', offDelay: 15, doors: [] })], zones: [], sensors: [...floor().sensors, { ...floor().sensors[0], id: 's2', settings: { updateSpeed: 'Slow' } }] });
+    const later = plan(f, { delays: { offDelay: 20, hold: 120 }, settings: { updateSpeed: 'Fast' } });
+    expect(changesBetween(plan(f), later).map((c) => [c.kind, c.id, ...c.how])).toEqual([['room', 'r1', 'delay'], ['sensor', 's1', 'settings']]);
   });
   test('names what is new, different and gone', () => {
     const f = floor();
@@ -219,7 +258,7 @@ describe('what Apply would change', () => {
 
 describe('with Home Assistant', () => {
   /** What the integration does, as far as the editor can tell. */
-  const server = { plan: { version: 2, floors: [floor()] } as Plan, applied: { version: 2, floors: [floor()] } as Plan, revision: 3, down: false };
+  const server = { plan: planOf(floor()), applied: planOf(floor()), revision: 3, down: false };
   let send: (message: ServerMessage) => void;
   const listeners: Record<string, () => void> = {};
   const answer = (m: any): unknown => {
@@ -291,7 +330,7 @@ describe('with Home Assistant', () => {
     expect(server.plan.floors[0].rooms[0].name).toBe('Offline');
   });
   test('Apply after another window changed the plan asks which one to keep', async () => {
-    server.plan = { version: 2, floors: [floor({ name: 'Theirs' })] };
+    server.plan = planOf(floor({ name: 'Theirs' }));
     server.revision++;
     await expect(applyPlan()).rejects.toThrow('another window');
     expect(planStore.get().save).toBe('conflict');
@@ -346,14 +385,14 @@ describe('with Home Assistant', () => {
     send({ type: 'states', states: { x1: { state: '5' }, y1: null } });
     expect(liveStore.get()).toMatchObject({ online: true, states: { x1: { state: '5' } }, tracking: { areas: { r1: 1 } } });
     expect(liveStore.get().states.y1).toBeUndefined();
-    const other: Plan = { version: 2, floors: [floor({ rooms: [] })] };
+    const other = planOf(floor({ rooms: [] }));
     send({ type: 'applied', plan: other });
     expect(planStore.get().applied).toBe(other);
     const old = send;
     listeners.disconnected();
     expect(liveStore.get().online).toBe(false);
     // Back after a restart: it subscribes again, also when another window changed the plan meanwhile.
-    server.plan = { version: 2, floors: [floor({ name: 'Elsewhere' })] };
+    server.plan = planOf(floor({ name: 'Elsewhere' }));
     server.revision++;
     listeners.ready();
     await Bun.sleep(5);
@@ -370,6 +409,12 @@ describe('with Home Assistant', () => {
     expect(send).not.toBe(reloaded);
     expect(planStore.get().plan!.floors[0].name).toBe('Elsewhere');
   });
+});
+
+test('every tab changes only its own things', () => {
+  const kinds = ['room', 'door', 'furniture', 'sensor', 'zone', null];
+  const editable = (['live', 'layout', 'sensors', 'zones'] as const).map((mode) => (setMode(mode), kinds.filter(canEdit)));
+  expect(editable).toEqual([[], ['room', 'door', 'furniture'], ['sensor'], ['zone']]);
 });
 
 test('on a wall shared by two rooms, the side you click on counts', () => {
@@ -392,7 +437,7 @@ describe('calibration', () => {
       const q = rotate(p, -wide);
       return { at: { x, y }, seen: { [real.id]: { x: q.x + (random() - 0.5) * noise, y: q.y + (random() - 0.5) * noise } } };
     });
-  const real = { id: 's1', x: 1500, y: 0, rotation: 12 };
+  const real = { id: 's1', x: 1500, y: 0, rotation: 12, settings: {} };
   test('finds the direction and the place on the wall', () => {
     const drawn = { ...real, x: 1350, rotation: 0 };
     const fit = fitSensor(home, drawn, spotsFor(real, [[1000, 3000], [2500, 2000], [600, 1500], [1600, 2600]]))!;
@@ -423,7 +468,7 @@ describe('calibration', () => {
     let seed = 1;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const errors = Array.from({ length: 200 }, () => {
-      const hangs = { id: 's1', x: 500 + random() * 3000, y: 0, rotation: random() * 40 - 20 };
+      const hangs = { id: 's1', x: 500 + random() * 3000, y: 0, rotation: random() * 40 - 20, settings: {} };
       const drawn = { ...hangs, x: hangs.x + (random() - 0.5) * 300, rotation: hangs.rotation + (random() - 0.5) * 30 };
       const places: Array<[number, number]> = [];
       while (places.length < 4) {
@@ -438,16 +483,62 @@ describe('calibration', () => {
     expect(nine(errors.map((e) => e.turn))).toBeLessThan(6);
   });
   test('only sensors that really see a spot count', () => {
-    const sensor = { id: 's1', x: 1500, y: 3000, rotation: 0 };
+    const sensor = { id: 's1', x: 1500, y: 3000, rotation: 0, settings: {} };
     // Behind it, where it shows people mirrored in the other room.
     expect(canSee(home, sensor, { x: 1500, y: 1500 })).toBe(false);
     expect(canSee(home, sensor, { x: 1500, y: 4500 })).toBe(true);
-    const upper = { id: 's2', x: 3000, y: 0, rotation: 0 };
+    const upper = { id: 's2', x: 3000, y: 0, rotation: 0, settings: {} };
     expect(canSee(home, upper, { x: 1000, y: 4500 })).toBe(false);
     // Through the door, and in the doorway itself.
     expect(canSee(home, upper, { x: 3000, y: 4500 })).toBe(true);
     expect(canSee(home, upper, { x: 3000, y: 3000 })).toBe(true);
-    expect(snapToDoor(home, { x: 2900, y: 2800 }, 400)).toEqual({ x: 3000, y: 3000 });
-    expect(snapToDoor(home, { x: 2000, y: 1500 }, 400)).toEqual({ x: 2000, y: 1500 });
+  });
+  test('names places anyone can find: doorways, and corners without furniture', () => {
+    const desk = { id: 'desk', typeId: 'desk', x: 3600, y: 400, width: 800, depth: 800, rotation: 0, mirrored: false };
+    const both = [room(), room({ id: 'r2', name: 'Hall', points: home.rooms[1].points, doors: [{ ...room().doors[0], id: 'same', segment: 0, position: 0.7 }] })];
+    const places = placesOn({ ...home, rooms: both, furniture: [desk] });
+    expect(places.map((p) => [p.id, p.at.x, p.at.y])).toEqual([
+      ['d1', 3000, 3000],
+      ['r1/0', 300, 300], ['r1/2', 3700, 2700], ['r1/3', 300, 2700],
+      ['r2/0', 300, 3300], ['r2/1', 3700, 3300], ['r2/2', 3700, 4700], ['r2/3', 300, 4700],
+    ]);
+    expect(places[0].name).toBe('in the middle of the doorway between Room and Hall');
+    // Open plan: no wall between the rooms, so no corners there either. The other room has the opening.
+    const wide = { ...room().doors[0], segment: 2, position: 0.5, width: 4000, style: 'opening' as const };
+    const open = placesOn({ ...home, rooms: [room({ doors: [wide] }), home.rooms[1]] });
+    expect(open.map((p) => p.id)).toEqual(['r1/0', 'r1/1', 'r2/2', 'r2/3']);
+    // A small room drawn over a corner of a large one.
+    const small = room({ id: 'bath', name: 'Bath', points: ops.rectangle({ x: 0, y: 0 }, { x: 1500, y: 1500 }), doors: [] });
+    expect(placesOn({ ...home, rooms: [room({ doors: [] }), small] }).filter((p) => p.at.x < 500 && p.at.y < 500).map((p) => p.id)).toEqual(['bath/0']);
+  });
+  test('sends someone to places far apart that the sensor can see, and then stops', () => {
+    const sensor = { id: 's1', x: 100, y: 100, rotation: -45, settings: {} };
+    const route = (sensors: Floor['sensors'], reach = 6000, skipped: string[] = []): string[] => {
+      const spots: Spot[] = [];
+      for (;;) {
+        const next = nextPlace(home, sensors, { spots, skipped }, () => reach);
+        if (!next) return spots.map((s) => placesOn(home).find((p) => p.at.x === s.at.x && p.at.y === s.at.y)!.id);
+        spots.push({ at: next.at, seen: Object.fromEntries(sensors.filter((s) => canSee(home, s, next.at)).map((s) => [s.id, { x: 0, y: 0 }])) });
+      }
+    };
+    const one = route([sensor]);
+    expect(one).toHaveLength(4);
+    expect(one).toEqual(expect.arrayContaining(['r1/1', 'r1/3', 'd1']));
+    expect(route([sensor], 3000)).toEqual(['r1/3']);
+    expect(route([sensor], 6000, ['d1'])).not.toContain('d1');
+    const across = { id: 's2', x: 3900, y: 4900, rotation: 135, settings: {} };
+    expect(route([sensor, across]).some((id) => id.startsWith('r2'))).toBe(true);
+  });
+  test('notices a room that is drawn far too small, but not one that is right', () => {
+    const drawn = (scale: number) => {
+      const places: Array<[number, number]> = [[300, 2700], [3700, 300], [3000, 3000], [3700, 2700]];
+      const hangs = { id: 's1', x: 80, y: 80, rotation: -45, settings: {} };
+      const spots = spotsFor(hangs, places).map((s) => ({ ...s, at: { x: s.at.x, y: s.at.y * scale } }));
+      const squeezed = { ...home, rooms: [room({ points: ops.rectangle({ x: 0, y: 0 }, { x: 4000, y: 3000 * scale }) })] };
+      return problemOf(fitSensor(squeezed, hangs, spots)!);
+    };
+    expect(drawn(1)).toBeNull();
+    expect(drawn(0.7)).toContain('larger from top to bottom');
+    expect(drawn(1.4)).toContain('smaller from top to bottom');
   });
 });

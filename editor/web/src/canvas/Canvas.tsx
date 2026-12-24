@@ -6,8 +6,8 @@ import { FURNITURE_CATALOG } from '../furniture/catalog';
 import * as ops from '../ops';
 import { dragFloor, editFloor, endDrag, redo, startDrag, undo } from '../planStore';
 import { doorPoints, snap, snapLines, type SnapLines } from '../snap';
-import { currentFloor, deselect, notify, select, stopTool, uiStore, useFloor, type Selection, type Tool } from '../ui';
-import { standAt } from '../panels/CalibratePanel';
+import { canEdit, currentFloor, deselect, notify, select, stopTool, uiStore, useFloor, type Selection, type Tool } from '../ui';
+import { calibrationStore, placesFor, reachOf, removeLastSpot, workingSensors } from '../calibrate';
 import { CalibrationMarks, FurnitureLayer, Label, path, People, RoomFills, Sensors, Walls, Zones } from './layers';
 
 interface View {
@@ -33,6 +33,10 @@ const MAX_SCALE = 1.5;
 const GRID_MM = 50;
 const SNAP_PX = 10;
 const WALL_REACH_PX = 40;
+/** The middle of the map as it is shown now, which is where the cross is. */
+let middle: Pt = { x: 0, y: 0 };
+export const mapCentre = (): Pt => middle;
+
 const NO_GUIDES: Guides = { x: null, y: null };
 
 const coarse = window.matchMedia('(pointer: coarse)').matches;
@@ -62,6 +66,7 @@ export const Canvas = () => {
   const [guides, setGuides] = useState<Guides>(NO_GUIDES);
   const viewRef = useRef(view);
   viewRef.current = view;
+  middle = { x: (size.width / 2 - view.x) / view.scale, y: (size.height / 2 - view.y) / view.scale };
   const pointers = useRef(new Map<number, Pt>());
   const gesture = useRef<Gesture | null>(null);
   const space = useRef(false);
@@ -367,7 +372,13 @@ export const Canvas = () => {
       case 'sensor':
         return pan(start, (world) => placeSensor(f, active.sensorId, world, reach));
       case 'calibrate':
-        return pan(start, (world) => void standAt(f, world, WALL_REACH_PX * px));
+        return pan(start, (world) => {
+          const { checked, cross, busy, skipped } = calibrationStore.get();
+          if (!checked || cross || busy) return;
+          const near = placesFor(f, workingSensors(f, active.sensorId), reachOf).toSorted((a, b) => dist(a.at, world) - dist(b.at, world))[0];
+          if (near && dist(near.at, world) <= reach) calibrationStore.set({ picked: near.id, skipped: skipped.filter((id) => id !== near.id) });
+          else notify('Tap a dashed circle, or choose Another place.');
+        });
       default:
         return pan(start, deselect);
     }
@@ -426,8 +437,7 @@ export const Canvas = () => {
     if (kind === 'outline' && sel) {
       gesture.current = editOutline(e, f, sel, hit!.getAttribute('data-part')!, Number(hit!.getAttribute('data-i')));
     } else if (kind && id) {
-      const canEdit = uiStore.get().mode !== 'live' && !(uiStore.get().mode === 'zones' && kind === 'sensor');
-      gesture.current = canEdit
+      gesture.current = canEdit(kind)
         ? editItem(e, f, kind, id, hit!.getAttribute('data-part') ?? undefined)
         : pan(e, () => select(kind as Selection['kind'], id));
     } else {
@@ -484,6 +494,10 @@ export const Canvas = () => {
       if (command && (key === 'z' || key === 'y') && ui.mode === 'live') {
         // The buttons are hidden here as well: nothing changes by accident in Live.
         e.preventDefault();
+      } else if (command && (key === 'z' || key === 'y') && ui.tool.kind === 'calibrate') {
+        // The spots belong to the plan as it is now.
+        e.preventDefault();
+        if (key === 'z' && !e.shiftKey) removeLastSpot();
       } else if (command && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -533,8 +547,11 @@ export const Canvas = () => {
         ? floor.zones.find((z) => z.id === selection.id)
         : undefined;
   const chosen = (kind: Selection['kind']) => (selection?.kind === kind ? selection.id : null);
+  const sensorShown = tool.kind === 'calibrate' ? tool.sensorId : chosen('sensor');
   const idle = tool.kind === 'select';
   const meter = 1000;
+  /** Zones are not what someone works on here. */
+  const background = mode === 'layout' || mode === 'sensors';
 
   return (
     <svg
@@ -562,25 +579,26 @@ export const Canvas = () => {
           <rect x={-view.x * px} y={-view.y * px} width={size.width * px} height={size.height * px} fill="url(#grid)" className="quiet" />
         )}
         <RoomFills floor={floor} px={px} selected={chosen('room')} active={idle && mode === 'layout'} live={mode === 'live'} />
-        <Sensors part="coverage" floor={floor} px={px} selected={chosen('sensor')} active={false} coverage={coverage} />
+        <Sensors part="coverage" floor={floor} px={px} selected={sensorShown} active={false} coverage={coverage} />
         {furniture && <FurnitureLayer floor={floor} px={px} selected={chosen('furniture')} active={idle && mode === 'layout'} />}
-        {mode !== 'layout' && <Zones floor={floor} px={px} selected={chosen('zone')} active={idle} labels />}
+        {!background && <Zones floor={floor} px={px} selected={chosen('zone')} active={idle} labels />}
         <Walls floor={floor} px={px} selected={chosen('door')} active={idle && mode === 'layout'} />
-        {mode === 'layout' && (
+        {background && (
           <g opacity={0.45}>
             <Zones floor={floor} px={px} selected={null} active={false} labels={false} />
           </g>
         )}
         {shape && <OutlineHandles points={shape.points} px={px} walls={selection!.kind === 'room'} chosen={corner} />}
-        <Sensors part="icons" floor={floor} px={px} selected={chosen('sensor')} active={idle} coverage={coverage} />
+        <Sensors part="icons" floor={floor} px={px} selected={sensorShown} active={idle && mode === 'sensors'} coverage={coverage} />
         {idle && mode === 'layout' && selection?.kind === 'furniture' && <FurnitureHandles floor={floor} id={selection.id} px={px} />}
-        {idle && mode === 'layout' && selection?.kind === 'sensor' && <SensorHandle floor={floor} id={selection.id} px={px} />}
+        {idle && mode === 'sensors' && selection?.kind === 'sensor' && <SensorHandle floor={floor} id={selection.id} px={px} />}
         <People floor={floor} px={px} />
-        {tool.kind === 'calibrate' && <CalibrationMarks floor={floor} px={px} />}
+        {tool.kind === 'calibrate' && <CalibrationMarks floor={floor} px={px} sensorId={tool.sensorId} />}
         <Draft tool={tool} draft={draft} hover={hover} box={box} floor={floor} px={px} />
         {guides.x !== null && <path d={`M${guides.x} ${-view.y * px}v${size.height * px}`} className="guide" strokeWidth={px} />}
         {guides.y !== null && <path d={`M${-view.x * px} ${guides.y}h${size.width * px}`} className="guide" strokeWidth={px} />}
       </g>
+      {tool.kind === 'calibrate' && <Cross x={size.width / 2} y={size.height / 2} />}
       <ScaleBar scale={view.scale} height={size.height} />
     </svg>
   );
@@ -610,9 +628,8 @@ export const removeCorner = (floor: Floor): void => {
 
 /** What the Delete key and the Remove buttons do. */
 export const removeSelected = (floor: Floor, { kind, id }: Selection): void => {
-  const { mode, corner } = uiStore.get();
-  const allowed = mode === 'layout' ? kind !== 'zone' : mode === 'zones' && kind === 'zone';
-  if (!allowed) return;
+  const { corner } = uiStore.get();
+  if (!canEdit(kind)) return;
   if (corner !== null) return removeCorner(floor);
   editFloor(floor.id, (f) => {
     switch (kind) {
@@ -632,17 +649,17 @@ export const removeSelected = (floor: Floor, { kind, id }: Selection): void => {
 };
 
 const nudge = (floor: Floor, { kind, id }: Selection, delta: Pt): boolean => {
-  const { mode } = uiStore.get();
-  if (mode === 'zones' && kind === 'zone') {
+  if (!canEdit(kind)) return false;
+  if (kind === 'zone') {
     editFloor(floor.id, (f) => ops.updateZone(f, id, { points: f.zones.find((z) => z.id === id)!.points.map((p) => add(p, delta)) }));
-  } else if (mode === 'layout' && kind === 'furniture') {
+  } else if (kind === 'furniture') {
     editFloor(floor.id, (f) => ops.updateFurniture(f, id, add(f.furniture.find((x) => x.id === id)!, delta)));
-  } else if (mode === 'layout' && kind === 'sensor') {
+  } else if (kind === 'sensor') {
     editFloor(floor.id, (f) => {
       const s = f.sensors.find((x) => x.id === id)!;
       return ops.updateSensor(f, id, add(s, delta));
     });
-  } else if (mode === 'layout' && kind === 'room') {
+  } else if (kind === 'room') {
     editFloor(floor.id, (f) => ops.moveRoom(f, id, ops.contentsOf(f, f.rooms.find((r) => r.id === id)!), delta));
   } else return false;
   return true;
@@ -768,6 +785,14 @@ const Draft = ({ tool, draft, hover, box, floor, px }: { tool: Tool; draft: Pt[]
   }
   return null;
 };
+
+const Cross = ({ x, y }: { x: number; y: number }) =>
+  calibrationStore.use((s) => s.cross && !s.busy) ? (
+    <g className="cross quiet" transform={`translate(${x} ${y})`}>
+      <circle r={16} />
+      <path d="M-26 0H-5M5 0H26M0 -26V-5M0 5V26" />
+    </g>
+  ) : null;
 
 const ScaleBar = ({ scale, height }: { scale: number; height: number }) => {
   const length = [100, 250, 500, 1000, 2000, 5000, 10_000, 20_000].find((mm) => mm * scale >= 50) ?? 20_000;

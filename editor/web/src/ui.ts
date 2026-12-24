@@ -3,12 +3,21 @@ import { closeHistory } from './history';
 import { planStore } from './planStore';
 import { createStore } from './store';
 
-export type Mode = 'live' | 'layout' | 'zones';
 
 export interface Selection {
   kind: 'room' | 'door' | 'furniture' | 'sensor' | 'zone';
   id: string;
 }
+
+/** What can be changed in each mode. Everything else on the map is only there to look at. */
+export const EDITS = {
+  live: [],
+  layout: ['room', 'door', 'furniture'],
+  sensors: ['sensor'],
+  zones: ['zone'],
+} as const satisfies Record<string, ReadonlyArray<Selection['kind']>>;
+export type Mode = keyof typeof EDITS;
+export const canEdit = (kind: string | null | undefined): boolean => (EDITS[uiStore.get().mode] as readonly unknown[]).includes(kind);
 
 export type Tool =
   | { kind: 'select' }
@@ -16,7 +25,8 @@ export type Tool =
   | { kind: 'door' }
   | { kind: 'furniture'; typeId: string }
   | { kind: 'sensor'; sensorId: string }
-  | { kind: 'calibrate' };
+  /** One sensor, or null for all of them. */
+  | { kind: 'calibrate'; sensorId: string | null };
 
 export type Dialog = 'apply' | 'furniture' | 'floors' | 'import' | null;
 
@@ -91,6 +101,10 @@ export const setTool = (tool: Tool): void => uiStore.set({ tool, draft: [], sele
 export const stopTool = (): void => uiStore.set({ tool: SELECT, draft: [] });
 export const select = (kind: Selection['kind'], id: string): void => 
   uiStore.set({ selection: { kind, id }, corner: null, tool: SELECT, draft: [] });
+export const openSensor = (id: string): void => {
+  setMode('sensors');
+  select('sensor', id);
+};
 export const deselect = (): void => uiStore.set({ selection: null, corner: null });
 export const showFloor = (floorId: string): void => {
   closeHistory();

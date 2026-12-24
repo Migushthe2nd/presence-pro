@@ -8,7 +8,7 @@ from presence_sim.world import Pt, World, along, plan
 import pytest
 
 from custom_components.presence_pro.geometry import distance, rotate
-from custom_components.presence_pro.plan import parse_plan
+from custom_components.presence_pro.plan import parse_plan, with_delays
 from custom_components.presence_pro.tracker import FloorMap, Reading, Tracker
 
 STEP = 0.2
@@ -19,7 +19,7 @@ class Run:
 
     def __init__(self, change: Callable[[dict], None] = lambda floor: None, seed: int = 1) -> None:
         self.world = World(seed=seed)
-        floor = parse_plan(plan())["floors"][0]
+        floor = with_delays(parse_plan(plan())["floors"][0], {"offDelay": 15, "hold": 120})
         change(floor)
         self.tracker = Tracker(FloorMap(floor))
         self.now = 1000.0
@@ -209,7 +209,7 @@ def test_a_changed_plan_forgets_who_sat_still_in_a_room_that_is_gone() -> None:
     run.wait(15, SOFA)
     run.wait(60)
     before = run.tracker
-    floor = parse_plan(plan())["floors"][0]
+    floor = with_delays(parse_plan(plan())["floors"][0], {"offDelay": 15, "hold": 120})
     floor["rooms"] = [room for room in floor["rooms"] if room["id"] != "living"]
     run.tracker = Tracker(FloorMap(floor))
     run.tracker.take_over(before)

@@ -1,4 +1,4 @@
-import { DEFAULT_HOLD, DEFAULT_OFF_DELAY, type Floor, type Pt, type ZoneType } from '../../shared/plan';
+import type { Floor, Pt, ZoneType } from '../../shared/plan';
 import * as ops from './ops';
 import { editFloor, planStore } from './planStore';
 import { newId } from './store';
@@ -10,7 +10,7 @@ export const createRoom = (floor: Floor, points: Pt[]): void => {
   const id = newId();
   editFloor(floor.id, (f) => ({
     ...f,
-    rooms: [...f.rooms, { id, name: `Room ${f.rooms.length + 1}`, points, material: 'none', doors: [], areaId: null, offDelay: DEFAULT_OFF_DELAY, hold: DEFAULT_HOLD }],
+    rooms: [...f.rooms, { id, name: `Room ${f.rooms.length + 1}`, points, material: 'none', doors: [], areaId: null, offDelay: null, hold: null }],
   }));
   select('room', id);
 };
@@ -20,7 +20,7 @@ export const createZone = (floor: Floor, type: ZoneType, points: Pt[]): void => 
   const name = `${ops.zoneTypeLabel(type)} ${floor.zones.filter((z) => z.type === type).length + 1}`;
   editFloor(floor.id, (f) => ({
     ...f,
-    zones: [...f.zones, { id, name, type, points, areaId: null, offDelay: DEFAULT_OFF_DELAY, sensorIds: null }],
+    zones: [...f.zones, { id, name, type, points, areaId: null, offDelay: null, sensorIds: null }],
   }));
   select('zone', id);
 };
@@ -29,7 +29,7 @@ export const placeSensor = (floor: Floor, sensorId: string, at: Pt, reach: numbe
   // Undo can bring a sensor back while it is being placed again.
   if (planStore.get().plan?.floors.some((f) => f.sensors.some((s) => s.id === sensorId))) return select('sensor', sensorId);
   const pose = ops.mountSensor(floor.rooms, at, reach) ?? { x: at.x, y: at.y, rotation: 0 };
-  editFloor(floor.id, (f) => ({ ...f, sensors: [...f.sensors, { id: sensorId, ...pose }] }));
+  editFloor(floor.id, (f) => ({ ...f, sensors: [...f.sensors, { id: sensorId, ...pose, settings: {} }] }));
   select('sensor', sensorId);
 };
 

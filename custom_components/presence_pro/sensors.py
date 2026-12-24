@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE, UnitOfLength
+from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfLength
 from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.util.unit_conversion import DistanceConverter
@@ -166,6 +166,23 @@ def millimetres(state: State | None) -> float | None:
     if unit not in DistanceConverter.VALID_UNITS:
         return value
     return DistanceConverter.convert(value, unit, UnitOfLength.MILLIMETERS)
+
+
+def action_for(state: State | None, value: Any) -> tuple[str, dict[str, Any]] | None:
+    """Return the action that gives a setting this value, or None when it has it already or cannot get it now."""
+    if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        return None
+    match state.domain:
+        case "select" if value != state.state and value in state.attributes.get("options", ()):
+            return "select_option", {"option": value}
+        case "switch" if isinstance(value, bool) and value != (state.state == STATE_ON):
+            return "turn_on" if value else "turn_off", {}
+        case "number" if isinstance(value, int | float) and not isinstance(value, bool):
+            value = max(state.attributes.get("min", value), min(state.attributes.get("max", value), value))
+            now = number(state)
+            if now is None or abs(now - value) > state.attributes.get("step", 1) / 2:
+                return "set_value", {"value": value}
+    return None
 
 
 @callback

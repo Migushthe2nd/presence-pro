@@ -8,7 +8,7 @@ from . import SimEntity
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
     home = entry.runtime_data
     async_add_entities(Choice(home, slug, name, options) for slug in home.world.sensors for name, options in (
-        ("Update speed", ["Fast (0.2s)", "Normal (0.3s)"]), ("Extra entities update", ["Every update", "Every 20 updates"]),
+        ("Update speed", ["Fast (0.2s)", "Faster (0.1s)", "Normal (0.3s)"]), ("Extra entities update", ["Every update", "Every 20 updates"]),
         ("Tracking Behaviour", ["Targets Position", "None"]),
     ))  # fmt: skip
 

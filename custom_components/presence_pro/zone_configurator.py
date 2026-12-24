@@ -121,11 +121,11 @@ def _read_sensor(hass: HomeAssistant, sensor: Sensor, floor: dict[str, Any], lab
     def state(name: str) -> Any:
         return hass.states.get(entries[name].entity_id) if name in entries else None
 
-    def delay(key: str) -> float:
+    def delay(key: str) -> float | None:
         # The models have different names for these.
         entity_id = sensor.entities.get(key)
         seconds = number(hass.states.get(entity_id)) if entity_id else None
-        return DEFAULT_OFF_DELAY if seconds is None else min(MAX_OFF_DELAY, max(0, _num(seconds, DEFAULT_OFF_DELAY)))
+        return None if seconds is None else min(MAX_OFF_DELAY, max(0, _num(seconds, DEFAULT_OFF_DELAY)))
 
     def polygon(name: str) -> list[Pt]:
         found = state(f"text.{name}")
@@ -203,7 +203,7 @@ async def async_import_rooms(hass: HomeAssistant, sensors: Mapping[str, Sensor])
             full = slugify(f"{room['name']} {zone['name']}")
             zone["areaId"] = areas.get(full) or areas.get(slugify(zone["name"])) if zone["type"] == "regular" else None
         try:
-            [checked] = parse_plan({"version": VERSION, "floors": [floor]})["floors"]
+            [checked] = parse_plan({"version": VERSION, "delays": {}, "floors": [floor]})["floors"]
         except vol.Invalid as err:
             LOGGER.warning("Left out the room %s of the Zone Configurator: %s", room["name"], err)
             continue

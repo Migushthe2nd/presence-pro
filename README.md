@@ -21,7 +21,7 @@ It needs Home Assistant 2026.10 or newer. Nothing appears in Home Assistant unti
 
 ### Coming from the Everything Presence Zone Configurator
 
-Choose **Import from Zone Configurator** on the first screen, or later in the menu with the three dots. It copies rooms, doors, furniture and sensor positions, and reads the zones and delays from the sensors, polygons and rectangles alike. Nothing changes in the Zone Configurator or on your sensors.
+Choose **Import from Zone Configurator** on the first screen, or later in the menu with the three dots. It copies rooms, doors, furniture and sensor positions, and reads the zones and delays from the sensors, polygons and rectangles alike. Nothing changes in the Zone Configurator.
 
 There every room had its own map, so the rooms are put side by side. Drag them to where they really are before you press Apply. Rooms of another floor can be imported there: choose which ones each time.
 
@@ -29,20 +29,30 @@ There every room had its own map, so the rooms are put side by side. Drag them t
 
 Open **Presence Pro** in the sidebar.
 
-1. **Layout:** draw your rooms and doors, and put every sensor where it hangs. Doors matter: people can only change rooms quickly near one. Then choose **Calibrate the sensors**: tap a spot on the map, such as a doorway, stand still there for a few seconds, and repeat. Three or four spots per sensor are enough to find out how each one really hangs.
-2. **Zones:** draw a zone for a place inside a room, like a bed or a desk. An exclusion is an area where nobody is detected, for all sensors or for some.
-3. **Apply:** your drawing is saved as you go, but Home Assistant only uses it after you press Apply. It lists what will change, and warns when an automation still uses something you removed.
+1. **Layout:** draw your rooms, doors and furniture. Doors matter: people can only change rooms quickly near one.
+2. **Sensors:** put every sensor where it hangs. Then choose **Calibrate all positions**, or **Calibrate position** for a single sensor: take your phone with you, go to the places it names, such as a doorway or a corner, and stand still there for a few seconds. Three or four places per sensor are enough to find out how each one really hangs. Check the sizes of the rooms first: a sensor only notices when a room is drawn far too large or too small.
+3. **Zones:** draw a zone for a place inside a room, like a bed or a desk. An exclusion is an area where nobody is detected, for all sensors or for some.
+4. **Apply:** your drawing is saved as you go, but Home Assistant only uses it after you press Apply. It lists what will change, and warns when an automation still uses something you removed.
 
 **Live** shows people as they walk, and **History** what happened in the last 24 hours. The eye button can also show what each sensor reports by itself.
+
+### One setting for everything, with exceptions
+
+The Sensors tab also has what counts everywhere:
+
+- **Settings for all sensors**, such as the update speed. Turn one on and Presence Pro keeps it the same on every sensor, also when one was offline or something else changes it. Settings you leave off are never touched.
+- **Delays for all rooms and zones.**
+
+Any sensor, room or zone can have its own value instead: turn that on where you see its other settings.
 
 ### Good to know
 
 - A room is unavailable when none of the sensors in it work, so automations can tell that apart from nobody being there. A floor is unavailable when nobody is seen while one of its rooms is unavailable.
-- Radars lose people who sit or lie still, often within a minute. Presence Pro keeps them in the room until they are seen leaving, for up to 2 hours unless you change that per room. They show as an open circle in Live. This also survives a restart of Home Assistant.
+- Radars lose people who sit or lie still, often within a minute. Presence Pro keeps them in the room until they are seen leaving, for up to 2 hours unless you change that. They show as an open circle in Live. This also survives a restart of Home Assistant.
 - For that it has to know how people can leave, so draw every door. Next to a door that no sensor watches, someone who is lost counts as gone.
 - In other cases rooms and zones stay occupied for a while after someone is lost, 15 seconds unless you change it. Someone who is seen walking away does not have to wait for that.
-- Sensors do not need the same settings. A maximum distance or a mounting direction even has to differ. When a sensor sends too little to follow people, Presence Pro says so and offers to fix it.
-- Timeouts and entry/exit detection on the sensor only matter for its own entities. Here you set a delay per room and zone.
+- Sensors do not need the same settings to work together. Those that belong to one place, like the maximum distance, are only on the page of the sensor itself. When a sensor sends too little to follow people, Presence Pro says so and offers to fix it.
+- Timeouts and entry/exit detection on the sensor only matter for its own entities. Presence Pro has its own delays.
 - Sensors have to hang on a wall. Presence Pro cannot use one on the ceiling yet.
 - The people count is an estimate. Radars miss people who sit very still, and mix up people who stand close together.
 - Exclusions that are still stored on a sensor hide people from Presence Pro as well. Remove them there if a spot stays empty.

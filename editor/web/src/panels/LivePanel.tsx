@@ -1,11 +1,10 @@
-import type { Floor, PlacedSensor, Room, Zone } from '../../../shared/plan';
+import type { Floor, Room, Zone } from '../../../shared/plan';
 import { historyStore, usePresence } from '../history';
-import { isOffline, liveStore, settingsToFix, useSensorInfo } from '../liveStore';
+import { liveStore } from '../liveStore';
 import * as ops from '../ops';
-import { planStore } from '../planStore';
-import { select, sensorColor, uiStore } from '../ui';
+import { select, uiStore } from '../ui';
 import { Section } from './controls';
-import { SensorPanel } from './SensorPanel';
+import { SensorRow } from './SensorsPanel';
 
 const Presence = ({ id }: { id: string }) => {
   const count = usePresence(id);
@@ -43,25 +42,7 @@ const RoomState = ({ room, zones }: { room: Room; zones: Zone[] }) => (
   </section>
 );
 
-const SensorRow = ({ sensor }: { sensor: PlacedSensor }) => {
-  const info = useSensorInfo(sensor.id);
-  const plan = planStore.use((s) => s.plan);
-  const status = liveStore.use((s) => (isOffline(s, info) ? 'Offline' : settingsToFix(s.states, info!).length > 0 ? 'Check its settings' : 'Online'));
-  return (
-    <button type="button" className="list-item" onClick={() => select('sensor', sensor.id)}>
-      <span>
-        <span className="swatch" style={{ background: sensorColor(plan, sensor.id) }} />
-        {info?.name ?? 'Unknown sensor'}
-      </span>
-      <small className={status === 'Online' ? '' : 'problem'}>{status}</small>
-    </button>
-  );
-};
-
 export const LivePanel = ({ floor }: { floor: Floor }) => {
-  const selection = uiStore.use((s) => s.selection);
-  const sensor = selection?.kind === 'sensor' && floor.sensors.find((s) => s.id === selection.id);
-  if (sensor) return <SensorPanel key={sensor.id} floor={floor} sensor={sensor} canMove={false} />;
   const zones = floor.zones.filter((z) => z.type === 'regular').map((zone) => ({ zone, room: ops.roomOfZone(floor, zone)?.id }));
   const loose = zones.filter((z) => !z.room);
   return (
@@ -82,7 +63,7 @@ export const LivePanel = ({ floor }: { floor: Floor }) => {
         </Section>
       )}
       <Section title="Sensors">
-        {floor.sensors.length === 0 && <p className="hint">Put a sensor on the plan in Layout to see people here.</p>}
+        {floor.sensors.length === 0 && <p className="hint">Put a sensor on the plan in Sensors to see people here.</p>}
         {floor.sensors.map((s) => (
           <SensorRow key={s.id} sensor={s} />
         ))}

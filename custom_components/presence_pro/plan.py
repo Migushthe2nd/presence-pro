@@ -16,6 +16,15 @@ MAX_OFF_DELAY = 3600
 DEFAULT_HOLD = 120
 MAX_HOLD = 720
 
+# Settings on the sensors that can be the same everywhere. All others belong to one place or one device.
+SHARED_SETTINGS = (
+    "updateSpeed",
+    "targetUpdateRate",
+    "trackingBehaviour",
+    "staleTargetReset",
+    "staleTargetResetTimeout",
+)
+
 type Plan = dict[str, Any]
 
 
@@ -42,15 +51,27 @@ def _id(value: Any) -> str:
     return value
 
 
+def _option(value: Any) -> str:
+    # Not stripped: some options in the firmware end with a space.
+    if not isinstance(value, str) or not 0 < len(value) <= 100:
+        raise vol.Invalid("expected an option")
+    return value
+
+
 _COORDINATE = _number(-1_000_000, 1_000_000)
 _SIZE = _number(1, 100_000)
 _ANGLE = _number(-360, 360)
 _POINT = {vol.Required("x"): _COORDINATE, vol.Required("y"): _COORDINATE}
 _OUTLINE = vol.All([_POINT], vol.Length(min=3, max=100))
+_OFF_DELAY = _number(0, MAX_OFF_DELAY)
+# Minutes to keep someone who was lost without being seen leaving.
+_HOLD = _number(0, MAX_HOLD)
 _AREA = {
     vol.Optional("areaId", default=None): vol.Any(None, _text),
-    vol.Optional("offDelay", default=DEFAULT_OFF_DELAY): _number(0, MAX_OFF_DELAY),
+    # None is the one of the plan, which all rooms and zones share.
+    vol.Optional("offDelay", default=None): vol.Any(None, _OFF_DELAY),
 }
+_SETTINGS = {vol.Optional(key): vol.Any(bool, _number(0, 1_000_000), _option) for key in SHARED_SETTINGS}
 
 _FLOOR = {
     vol.Required("id"): _id,
@@ -72,8 +93,7 @@ _FLOOR = {
                     vol.Required("hinge"): vol.In(["left", "right"]),
                 }
             ],
-            # Minutes to keep someone who was lost without being seen leaving.
-            vol.Optional("hold", default=DEFAULT_HOLD): _number(0, MAX_HOLD),
+            vol.Optional("hold", default=None): vol.Any(None, _HOLD),
             **_AREA,
         }
     ],
@@ -88,7 +108,15 @@ _FLOOR = {
             vol.Optional("mirrored", default=False): bool,
         }
     ],
-    vol.Required("sensors"): [{vol.Required("id"): _id, **_POINT, vol.Required("rotation"): _ANGLE}],
+    vol.Required("sensors"): [
+        {
+            vol.Required("id"): _id,
+            **_POINT,
+            vol.Required("rotation"): _ANGLE,
+            # Its own values, instead of those all sensors share.
+            vol.Optional("settings", default=dict): _SETTINGS,
+        }
+    ],
     vol.Required("zones"): [
         {
             vol.Required("id"): _id,
@@ -105,6 +133,12 @@ _FLOOR = {
 _SCHEMA = vol.Schema(
     {
         vol.Required("version"): VERSION,
+        vol.Optional("delays", default=dict): {
+            vol.Optional("offDelay", default=DEFAULT_OFF_DELAY): _OFF_DELAY,
+            vol.Optional("hold", default=DEFAULT_HOLD): _HOLD,
+        },
+        # What Presence Pro keeps the same on all sensors. It leaves settings that are not here alone.
+        vol.Optional("settings", default=dict): _SETTINGS,
         vol.Required("floors"): vol.All([_FLOOR], vol.Length(min=1, max=30)),
     },
     extra=vol.REMOVE_EXTRA,
@@ -123,6 +157,12 @@ def parse_plan(value: Any) -> Plan:
     """Check a plan from the editor or from a file. Raises vol.Invalid."""
     plan: Plan = _SCHEMA(value)
     floors = plan["floors"]
+    if "delays" not in value:
+        # From before they were shared, when every room and zone had these unless someone changed them.
+        for item in (a for f in floors for a in (*f["rooms"], *f["zones"])):
+            for key, default in (("offDelay", DEFAULT_OFF_DELAY), ("hold", DEFAULT_HOLD)):
+                if item.get(key) == default:
+                    item[key] = None
     # They become entities, so an id has to be unique over all floors.
     _unique((a["id"] for f in floors for a in (f, *f["rooms"], *f["zones"])), "Floor, room or zone")
     _unique((s["id"] for f in floors for s in f["sensors"]), "Sensor")
@@ -136,7 +176,21 @@ def parse_plan(value: Any) -> Plan:
 def empty_plan() -> Plan:
     """Return the plan of a new installation."""
     floor = {"id": "floor-1", "name": "Ground floor", "rooms": [], "furniture": [], "sensors": [], "zones": []}
-    return {"version": VERSION, "floors": [floor]}
+    return parse_plan({"version": VERSION, "floors": [floor]})
+
+
+def with_delays(floor: dict[str, Any], delays: dict[str, float]) -> dict[str, Any]:
+    """Return a floor with the shared delays filled in where a room or zone has none of its own."""
+
+    def fill(item: dict[str, Any]) -> dict[str, Any]:
+        return item | {k: v for k, v in delays.items() if k in item and item[k] is None}
+
+    return floor | {"rooms": [fill(r) for r in floor["rooms"]], "zones": [fill(z) for z in floor["zones"]]}
+
+
+def wanted_settings(plan: Plan) -> dict[str, dict[str, Any]]:
+    """Return the settings every placed sensor should have."""
+    return {s["id"]: plan["settings"] | s["settings"] for f in plan["floors"] for s in f["sensors"]}
 
 
 def outline(item: dict[str, Any]) -> list[Pt]:

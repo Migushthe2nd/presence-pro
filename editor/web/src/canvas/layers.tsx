@@ -3,10 +3,10 @@ import { bounds, dist, facing, labelPoint, signedArea } from '../../../shared/ge
 import type { Floor, PlacedSensor, Pt, Room, Zone } from '../../../shared/plan';
 import { furnitureShapes } from '../furniture/icons';
 import { historyStore, usePresence } from '../history';
-import { calibrationStore } from '../calibrate';
+import { calibrationStore, usePlaces } from '../calibrate';
 import { angleOf, liveStore, peopleOn, rangeMm, targetsNow, targetsOf, type Target, useSensorInfo } from '../liveStore';
 import { materialColor } from '../materials';
-import { doorCentre, wallOf } from '../ops';
+import { wallOf } from '../ops';
 import { planStore } from '../planStore';
 import { sensorColor, uiStore } from '../ui';
 
@@ -290,15 +290,16 @@ export const People = ({ floor, px }: { floor: Floor; px: number }) => {
   );
 };
 
-/** Where someone stood while calibrating, and doorways, because those are easy to point out. */
-export const CalibrationMarks = ({ floor, px }: { floor: Floor; px: number }) => {
-  const { spots, busy } = calibrationStore.use((s) => s);
-  const doors = floor.rooms.flatMap((r) => r.doors.map((d) => ({ id: d.id, at: doorCentre(r, d) })));
+/** Where someone stood while calibrating, where they can stand, and where to go now. */
+export const CalibrationMarks = ({ floor, px, sensorId }: { floor: Floor; px: number; sensorId: string | null }) => {
+  const { spots, busy, cross, checked } = calibrationStore.use((s) => s);
+  const { next, places } = usePlaces(floor, sensorId);
   return (
     <g className="quiet calibration">
-      {doors.map((d) => (
-        <circle key={d.id} cx={d.at.x} cy={d.at.y} r={16 * px} className="doorway" strokeWidth={2 * px} strokeDasharray={`${5 * px} ${4 * px}`} />
+      {checked && !cross && places.map((p) => (
+        <circle key={p.id} cx={p.at.x} cy={p.at.y} r={16 * px} className="doorway" strokeWidth={2 * px} strokeDasharray={`${5 * px} ${4 * px}`} />
       ))}
+      {checked && !cross && !busy && next && <circle cx={next.at.x} cy={next.at.y} r={16 * px} className="target" strokeWidth={3 * px} />}
       {spots.map((s, i) => (
         <g key={i}>
           <circle cx={s.at.x} cy={s.at.y} r={11 * px} className="spot" />

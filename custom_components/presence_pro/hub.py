@@ -19,8 +19,8 @@ from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, LOGGER
 from .geometry import in_polygon, rotate, sample
-from .plan import Plan, empty_plan, outline, parse_plan, room_of_zone
-from .sensors import Sensor, find_sensors, installation_angle, is_online, load_profiles, targets
+from .plan import Plan, empty_plan, outline, parse_plan, room_of_zone, wanted_settings, with_delays
+from .sensors import Sensor, action_for, find_sensors, installation_angle, is_online, load_profiles, targets
 from .tracker import FloorMap, Reading, Tracker
 
 type PresenceProConfigEntry = ConfigEntry[Hub]
@@ -37,6 +37,8 @@ SAVE_PEOPLE_S = 30
 READY_S = 0.6
 BACKUP_EVERY_S = 600
 BACKUPS_KEPT = 20
+# Something else that keeps changing a setting back must not keep a sensor busy.
+SETTINGS_EVERY_S = 5
 
 
 class RevisionConflict(Exception):
@@ -62,7 +64,7 @@ def areas_of(plan: Plan, sensors: dict[str, Sensor]) -> dict[str, Area]:
     """Return all floors, rooms and zones of a plan. The areas of a floor come right after it."""
     result: dict[str, Area] = {}
     for floor in plan["floors"]:
-        poses = FloorMap(floor, {i: s.fov for i, s in sensors.items()}).sensors
+        poses = FloorMap(with_delays(floor, plan["delays"]), {i: s.fov for i, s in sensors.items()}).sensors
 
         def watching(item: dict[str, Any], poses: dict[str, Any] = poses) -> frozenset[str]:
             corners = outline(item)
@@ -144,6 +146,12 @@ class Hub:
         self._timer: asyncio.TimerHandle | None = None
         self._unsub_states: CALLBACK_TYPE | None = None
         self._refresher = Debouncer(hass, LOGGER, cooldown=1, immediate=False, function=self._refresh)
+        # The settings from the plan by entity, and what was sent but not taken over yet.
+        self._wanted: dict[str, Any] = {}
+        self._sent: dict[str, Any] = {}
+        self._settings = Debouncer(
+            hass, LOGGER, cooldown=SETTINGS_EVERY_S, immediate=True, function=self._send_settings
+        )
 
     # Start and stop
 
@@ -198,6 +206,7 @@ class Hub:
         self._send({"type": "stopped"})
         self._clients.clear()
         self._refresher.async_shutdown()
+        self._settings.async_shutdown()
         if self._unsub_states:
             self._unsub_states()
             self._unsub_states = None
@@ -260,7 +269,10 @@ class Hub:
     def _use_plan(self) -> None:
         """Track with the applied plan."""
         fov = {i: s.fov for i, s in self.sensors.items()}
-        before, self._trackers = self._trackers, {f["id"]: Tracker(FloorMap(f, fov)) for f in self.applied["floors"]}
+        before, self._trackers = (
+            self._trackers,
+            {f["id"]: Tracker(FloorMap(with_delays(f, self.applied["delays"]), fov)) for f in self.applied["floors"]},
+        )
         # What a sensor sees that is new on its floor also has to be confirmed first.
         used = {
             i for f, t in self._trackers.items() if f in before for i in t.floor.sensors if i in before[f].floor.sensors
@@ -273,6 +285,25 @@ class Hub:
         assigned = {i: a.area_id for i, a in self.areas.items()}
         self.to_assign = {i for i, area_id in assigned.items() if area_id and area_id != self._assigned.get(i)}
         self._assigned |= assigned
+        self._wanted = {
+            entity_id: value
+            for sensor_id, settings in wanted_settings(self.applied).items()
+            if sensor_id in self.sensors
+            for key, value in settings.items()
+            if (entity_id := self.sensors[sensor_id].entities.get(key))
+        }
+        self._changed |= self._wanted.keys()
+
+    async def _send_settings(self) -> None:
+        """Give the sensors the settings of the plan, also when they were off or something else changed them."""
+        for entity_id, value in self._wanted.items():
+            action = action_for(self.hass.states.get(entity_id), value)
+            # Once: a sensor that refuses it is not asked again before it was away, or had the right value.
+            if action and self._sent.get(entity_id) != value:
+                self._sent[entity_id] = value
+                service, data = action
+                domain = entity_id.split(".")[0]
+                await self.hass.services.async_call(domain, service, data | {"entity_id": entity_id})
 
     @callback
     def _schedule(self, delay: float) -> None:
@@ -288,6 +319,11 @@ class Hub:
         changed, self._changed = self._changed, set()
         if changed and self._clients:
             self._send({"type": "states", "states": {i: self._state(i) for i in changed}})
+        for entity_id in changed & self._wanted.keys():
+            if action_for(self.hass.states.get(entity_id), self._wanted[entity_id]):
+                self._settings.async_schedule_call()
+            else:
+                self._sent.pop(entity_id, None)
         now = time.monotonic()
         self._online = {i: self._online.get(i, now) for i, s in self.sensors.items() if is_online(self.hass, s)}
         ready = {i for i, since in self._online.items() if now - since >= READY_S}
@@ -371,6 +407,7 @@ class Hub:
         if revision != self.revision:
             raise RevisionConflict
         self.applied = self.draft
+        self._sent.clear()
         self._use_plan()
         self._schedule(0)
         self._send({"type": "applied", "plan": self.applied})

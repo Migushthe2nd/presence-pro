@@ -9,7 +9,6 @@ import { select, sensorColor, uiStore } from '../ui';
 import { AreaFields, Entities } from './AreaFields';
 import { Back, Section, SelectField, TextField, Toggle } from './controls';
 import { CornerButton } from './LayoutPanel';
-import { SensorPanel } from './SensorPanel';
 
 const TYPE_HELP: Record<ZoneType, string> = {
   regular: 'Gets its own occupancy and people count in Home Assistant.',
@@ -120,8 +119,6 @@ export const ZonesPanel = ({ floor }: { floor: Floor }) => {
   const zone = selection?.kind === 'zone' && floor.zones.find((z) => z.id === selection.id);
   // A name like "Zone 3" was given by the editor, so offer to type a real one.
   if (zone) return <ZonePanel key={zone.id} floor={floor} zone={zone} isNew={/^(Zone|Exclusion) \d+$/.test(zone.name) && window.innerWidth > 760} />;
-  const sensor = selection?.kind === 'sensor' && floor.sensors.find((s) => s.id === selection.id);
-  if (sensor) return <SensorPanel key={sensor.id} floor={floor} sensor={sensor} canMove={false} />;
   return (
     <>
       <h2>Zones</h2>
