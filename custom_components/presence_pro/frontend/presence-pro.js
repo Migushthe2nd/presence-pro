@@ -7012,7 +7012,7 @@ const nt = (r, l = !1) => {
     x: (u == null ? void 0 : u.line) ?? null,
     y: (h == null ? void 0 : h.line) ?? null
   };
-}, vf = { spots: [], busy: null, picked: null, skipped: [], cross: !1, checked: !1 }, Te = Qr(vf), Zx = 55, qx = 36, Jx = 42, wf = 250, Ni = (r) => Math.abs(Math.atan2(r.x, r.y) * 180 / Math.PI), xc = (r, l, o, c = !1) => {
+}, vf = { spots: [], busy: null, picked: null, skipped: [], cross: !1, checked: !1 }, Te = Qr(vf), Zx = 55, qx = 36, Jx = 42, wf = 500, Ni = (r) => Math.abs(Math.atan2(r.x, r.y) * 180 / Math.PI), xc = (r, l, o, c = !1) => {
   if (Ni(Dt(Ke(o, l), -l.rotation)) > Zx) return !1;
   const u = qa(l.rotation), h = Ne(l, { x: u.x * 50, y: u.y * 50 }), f = r.rooms.flatMap(
     (x) => x.doors.filter((y) => !c || y.style === "opening").map((y) => {

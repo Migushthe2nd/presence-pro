@@ -68,7 +68,7 @@ const WIDEST_DEG = 55;
  */
 const CLEAR_DEG = 36;
 const EDGE_DEG = 42;
-const WALL_THICK_MM = 250;
+const WALL_THICK_MM = 500;
 const angleOff = (p: Pt): number => Math.abs((Math.atan2(p.x, p.y) * 180) / Math.PI);
 
 /** Whether a sensor really sees a spot, and not someone behind it or behind a wall. Those show up in the wrong place. */

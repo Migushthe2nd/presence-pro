@@ -316,6 +316,20 @@ def test_small_room_inside_a_large_one() -> None:
     assert occupied(Run(add_pantry).wait(5, (8000, 2500))) == {"pantry": 1}
 
 
+@pytest.mark.parametrize(("wall", "joined"), [(0, True), (100, True), (330, True), (480, True), (600, False)])
+def test_door_through_a_thick_wall(wall: int, joined: bool) -> None:
+    def room(id: str, x: int, y: int, doors: list[dict]) -> dict:
+        points = [{"x": x + dx, "y": y + dy} for dx, dy in ((0, 0), (3000, 0), (3000, 3000), (0, 3000))]
+        return {"id": id, "points": points, "doors": doors, "offDelay": 15}
+
+    door = {"segment": 1, "position": 0.8, "width": 900}
+    # The third room is next to the second one, and not behind the door.
+    rooms = [room("a", 0, 0, [door]), room("b", 3000 + wall, 0, []), room("beside", 3000 + wall, 3100, [])]
+    floor = FloorMap({"rooms": rooms, "zones": [], "sensors": []})
+    assert floor.near_door((3000, 2400), "a", "b") is joined
+    assert not floor.near_door((3000, 2400), "a", "beside")
+
+
 def test_real_person_next_to_a_ghost_counts() -> None:
     run = Run()
     run.wait(5, (3400, 2700))

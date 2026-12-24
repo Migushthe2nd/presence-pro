@@ -143,11 +143,16 @@ class FloorMap:
             for door in room["doors"]:
                 a, b = corners[door["segment"]], corners[(door["segment"] + 1) % len(corners)]
                 at = (a[0] + (b[0] - a[0]) * door["position"], a[1] + (b[1] - a[1]) * door["position"])
-                leads_to = {i for i, c in self.rooms.items() if self._wall_distance(at, c) < 250}
-                self.doors.append((at, door["width"] / 2, leads_to | {room["id"]}))
                 length = distance(a, b) or 1
                 aside = ((a[1] - b[1]) / length * BEYOND_MM, (b[0] - a[0]) / length * BEYOND_MM)
                 sides = [(at[0] + aside[0], at[1] + aside[1]), (at[0] - aside[0], at[1] - aside[1])]
+                # Right next to the door, or straight through it: outer walls are often more than 300 mm thick.
+                leads_to = {
+                    i
+                    for i, c in self.rooms.items()
+                    if self._wall_distance(at, c) < 250 or any(in_polygon(side, c) for side in sides)
+                }
+                self.doors.append((at, door["width"] / 2, leads_to | {room["id"]}))
                 for i in leads_to | {room["id"]}:
                     self.exits[i] += [(at, side) for side in sides if not in_polygon(side, self.rooms[i])]
 
