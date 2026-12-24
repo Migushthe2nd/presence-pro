@@ -33,7 +33,7 @@ Open **Presence Pro** in the sidebar.
 1. **Layout:** draw your rooms, doors and furniture. Doors matter: people can only change rooms quickly near one. For stairs, draw a door or an opening where they start on both floors, click one of them and choose the other one at **Stairs to**. Hold Shift to select several pieces of furniture, or several zones in the Zones tab: click them or drag a box around them. Then drag one to move them all.
 2. **Sensors:** put every sensor where it hangs. Then choose **Calibrate all positions**, or **Calibrate position** for a single sensor: take your phone with you, go to the places it names, such as a doorway, a corner or the sofa, and stand still there for a few seconds. Three or four places per sensor are enough to find out how each one really hangs. Check the sizes of the rooms first: a sensor only notices when a room is drawn far too large or too small. Radar sees one point of your whole body, so a sensor is only moved when it is clearly drawn wrong.
 3. **Zones:** draw a zone for a place inside a room, like a bed or a desk. An exclusion is an area where nobody is detected, for all sensors or for some.
-4. **Apply:** your drawing is saved as you go, but Home Assistant only uses it after you press Apply. It lists what will change, and warns when an automation still uses something you removed.
+4. **Apply:** your drawing is saved as you go, but Home Assistant only uses it after you press Apply. It lists what will change, and warns when an automation still uses something you removed. **Discard changes** goes back to the last time you pressed Apply.
 
 **Live** shows people as they walk, and **History** what happened in the last 24 hours. The eye button can also show what each sensor reports by itself.
 

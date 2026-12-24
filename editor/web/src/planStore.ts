@@ -103,6 +103,9 @@ export const applyPlan = async (): Promise<void> => {
   planStore.set({ applied: plan });
 };
 
+/** Go back to the plan Home Assistant uses. Undo brings the changes back. */
+export const discardChanges = (): void => editPlan((plan) => planStore.get().applied ?? plan);
+
 const schedule = (delay = SAVE_DELAY_MS): void => {
   clearTimeout(timer);
   timer = setTimeout(() => void save(), delay);

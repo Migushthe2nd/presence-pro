@@ -8,7 +8,7 @@ import { changesBetween } from '../web/src/changes';
 import { placeSensor } from '../web/src/create';
 import { connectLive, lengthMm, liveStore, settingsToFix, targetsNow, targetsOf, type LiveState } from '../web/src/liveStore';
 import * as ops from '../web/src/ops';
-import { applyPlan, editFloor, keepMine, loadPlan, loadTheirs, planStore, saveNow, undo } from '../web/src/planStore';
+import { applyPlan, discardChanges, editFloor, keepMine, loadPlan, loadTheirs, planStore, saveNow, undo } from '../web/src/planStore';
 import { settingChanges, showValue, valueOf } from '../web/src/settings';
 import { snap } from '../web/src/snap';
 import { canEdit, openItem, select, selectedIds, selectMany, setMode, toggleSelected, uiStore } from '../web/src/ui';
@@ -308,6 +308,20 @@ describe('with Home Assistant', () => {
     undo();
     await saveNow();
     expect(server.plan.floors[0].rooms[0].name).toBe('Room');
+    expect(server.applied.floors[0].rooms[0].name).toBe('Study');
+  });
+  test('discarding goes back to the last Apply, and undo takes that back', async () => {
+    rename('Study');
+    await applyPlan();
+    rename('Mistake');
+    editFloor('f', (f) => ({ ...f, zones: [] }));
+    discardChanges();
+    await saveNow();
+    expect(planStore.get().plan).toBe(planStore.get().applied);
+    expect(server.plan).toEqual(server.applied);
+    undo();
+    await saveNow();
+    expect(server.plan.floors[0].rooms[0].name).toBe('Mistake');
     expect(server.applied.floors[0].rooms[0].name).toBe('Study');
   });
   test('two windows: one has to choose', async () => {

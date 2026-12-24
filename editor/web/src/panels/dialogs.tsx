@@ -8,9 +8,9 @@ import { furnitureShapes } from '../furniture/icons';
 import { liveStore } from '../liveStore';
 import * as ops from '../ops';
 import { settingChanges, showValue } from '../settings';
-import { addFloor, applyPlan, editFloor, editPlan, planStore } from '../planStore';
+import { addFloor, applyPlan, discardChanges, editFloor, editPlan, planStore } from '../planStore';
 import { newId } from '../store';
-import { notify, setMode, setTool, showFloor, uiStore } from '../ui';
+import { deselect, notify, setMode, setTool, showFloor, uiStore } from '../ui';
 import { Dialog, IconButton, TextField, Toggle } from './controls';
 
 const close = () => uiStore.set({ dialog: null });
@@ -74,6 +74,14 @@ export const ApplyDialog = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const changes = useChanges();
+  // Before the first Apply there is nothing to go back to.
+  const usesPlan = planStore.use((s) => s.applied?.floors.some((f) => f.rooms.length + f.zones.length + f.sensors.length > 0)) ?? false;
+  const discard = () => {
+    discardChanges();
+    deselect();
+    close();
+    notify('Back to the last Apply. Undo in Layout brings your changes back.');
+  };
   const apply = async () => {
     setBusy(true);
     setError(null);
@@ -92,6 +100,11 @@ export const ApplyDialog = () => {
       onClose={() => !busy && close()}
       footer={
         <>
+          {usesPlan && (
+            <button type="button" className="danger first" onClick={discard} disabled={busy || changes.length === 0}>
+              Discard changes
+            </button>
+          )}
           <button type="button" onClick={close} disabled={busy}>
             Not now
           </button>
@@ -108,6 +121,7 @@ export const ApplyDialog = () => {
           <ChangeRow key={`${c.kind}/${c.id}`} change={c} />
         ))}
       </ul>
+      {usesPlan && changes.length > 0 && <p className="hint">Discard changes goes back to the last Apply, also for furniture.</p>}
     </Dialog>
   );
 };
