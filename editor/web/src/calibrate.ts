@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { add, dist, facing, nearestOnSegment, normalizeAngle, rotate, sub } from '../../shared/geometry';
 import type { Floor, PlacedSensor, Pt } from '../../shared/plan';
+import { furnitureLabel } from './furniture/catalog';
 import { angleOf, isOffline, liveStore, rangeMm, targetsNow, type LiveState } from './liveStore';
 import * as ops from './ops';
 import { createStore } from './store';
@@ -23,6 +24,8 @@ export interface Fit {
   /** How far the spots are off after this, in millimetres. */
   error: number;
   spots: number;
+  /** It hangs the way it is drawn, as far as anyone can tell. */
+  kept: boolean;
   /** One spot is not enough to turn a sensor far: it can have seen a mirror image. */
   sure: boolean;
   /** Whether one spot was left out because it cannot be right. */
@@ -35,9 +38,11 @@ export interface Fit {
 export interface Place {
   id: string;
   at: Pt;
-  /** Comes after "Stand". */
+  /** What to do there. */
   name: string;
   rooms: string[];
+  /** Harder to find exactly, or only as right as the furniture is drawn. */
+  rough: boolean;
 }
 
 /** What is shown and measured while the tool is in use. */
@@ -57,19 +62,41 @@ export const calibrationStore = createStore<Calibration>(NOTHING_YET);
 
 /** Farther to the side, radars show people mirrored. */
 const WIDEST_DEG = 55;
+/**
+ * From about 38 degrees to the side, a real sensor in a small room was 10 degrees off: 75 cm at a door 3.7 m away.
+ * Up to 35 degrees it was right within a few centimetres. So nobody is sent there, and what it says there does not count.
+ */
+const CLEAR_DEG = 36;
+const EDGE_DEG = 42;
+const WALL_THICK_MM = 250;
 const angleOff = (p: Pt): number => Math.abs((Math.atan2(p.x, p.y) * 180) / Math.PI);
 
 /** Whether a sensor really sees a spot, and not someone behind it or behind a wall. Those show up in the wrong place. */
-export const canSee = (floor: Floor, sensor: PlacedSensor, p: Pt): boolean => {
+export const canSee = (floor: Floor, sensor: PlacedSensor, p: Pt, doorsClosed = false): boolean => {
   if (angleOff(rotate(sub(p, sensor), -sensor.rotation)) > WIDEST_DEG) return false;
   const ahead = facing(sensor.rotation);
   const from = add(sensor, { x: ahead.x * 50, y: ahead.y * 50 });
-  const doors = floor.rooms.flatMap((r) => r.doors.map((d) => ({ at: ops.doorCentre(r, d), half: d.width / 2 + 100 })));
+  const doors = floor.rooms.flatMap((r) =>
+    r.doors
+      .filter((d) => !doorsClosed || d.style === 'opening')
+      .map((d) => {
+        const { a, b, length } = ops.wallOf(r, d.segment);
+        return { at: ops.doorCentre(r, d), half: d.width / 2 + 100, along: { x: (b.x - a.x) / (length || 1), y: (b.y - a.y) / (length || 1) } };
+      }),
+  );
+  /** Through a door in this wall, and not one around the corner. Rooms can be drawn a little apart. */
+  const isOpen = (hit: Pt, wall: Pt): boolean =>
+    doors.some(({ at, half, along }) => {
+      const off = sub(hit, at);
+      const parallel = Math.abs(wall.x * along.y - wall.y * along.x) < 0.3 * Math.hypot(wall.x, wall.y);
+      return parallel && Math.abs(off.x * along.x + off.y * along.y) <= half && Math.abs(off.x * along.y - off.y * along.x) < WALL_THICK_MM;
+    });
   return floor.rooms.every((room) =>
     room.points.every((a, i) => {
-      const hit = crossing(from, p, a, room.points[(i + 1) % room.points.length]);
+      const b = room.points[(i + 1) % room.points.length];
+      const hit = crossing(from, p, a, b);
       // A spot in a doorway lies on the wall itself.
-      return !hit || dist(hit, p) < 50 || doors.some((d) => dist(d.at, hit) <= d.half);
+      return !hit || dist(hit, p) < 50 || isOpen(hit, sub(b, a));
     }),
   );
 };
@@ -114,6 +141,15 @@ const match = (pairs: Pair[], fixed?: Pt): { x: number; y: number; rotation: num
 /** How wrong a reading can be. Radars are worst at the edge of their view. */
 const spread = (p: Pt): number => 100 + 0.04 * Math.hypot(p.x, p.y) + 12 * Math.max(0, angleOff(p) - 30);
 const DRAWN_MM = 150;
+/** How many times that before the drawing counts for less. */
+const DRAWN_TRUST = 3;
+/**
+ * A radar gives one point for a whole body: the chest, the head or an arm with a phone. That is no reason to move a
+ * sensor. In simulated rooms, one that was drawn right stayed where it was, and one that was 5 to 10 degrees wrong
+ * came within 1 degree.
+ */
+const BODY_MM = 150;
+const PROOF = 6;
 const ON_WALL_MM = 60;
 const WALL_REACH_MM = 500;
 const WRONG_MM = 900;
@@ -164,7 +200,7 @@ export const fitSensor = (floor: Floor, sensor: PlacedSensor, spots: Spot[]): Fi
     let pose = match([...pairs, drawn]);
     for (let i = 0; pairs.length >= 3 && i < 10; i++) {
       const off = dist(match(pairs), sensor);
-      pose = match([...pairs, { ...drawn, weight: drawn.weight / (1 + (off / (1.5 * DRAWN_MM)) ** 4) }]);
+      pose = match([...pairs, { ...drawn, weight: drawn.weight / (1 + (off / (DRAWN_TRUST * DRAWN_MM)) ** 4) }]);
     }
     return pose;
   };
@@ -184,11 +220,13 @@ export const fitSensor = (floor: Floor, sensor: PlacedSensor, spots: Spot[]): Fi
     const near = nearestOnSegment(pose, a, b);
     if (near.distance <= WALL_REACH_MM) pose = match(pairs, near.point);
   }
+  const cost = (at: { x: number; y: number; rotation: number }) => pairs.reduce((sum, p) => sum + (errorOf(at, p) / BODY_MM) ** 2, 0);
+  const kept = cost(sensor) - cost(pose) < PROOF;
+  if (kept) pose = { x: sensor.x, y: sensor.y, rotation: sensor.rotation };
   const error = Math.sqrt(pairs.reduce((sum, p) => sum + errorOf(pose, p) ** 2, 0) / pairs.length);
   return {
-    x: Math.round(pose.x),
-    y: Math.round(pose.y),
-    rotation: Math.round(normalizeAngle(pose.rotation) * 10) / 10,
+    ...(kept ? pose : { x: Math.round(pose.x), y: Math.round(pose.y), rotation: Math.round(normalizeAngle(pose.rotation) * 10) / 10 }),
+    kept,
     error,
     spots: pairs.length,
     sure: pairs.length > 1 || Math.abs(normalizeAngle(pose.rotation - sensor.rotation)) <= FAR_TURN_DEG,
@@ -202,13 +240,15 @@ const FROM_WALL_MM = 300;
 const SHORT_WALL_MM = 600;
 /** Closer together, two places are one. Neighbouring rooms often both have the door between them. */
 const SAME_PLACE_MM = 500;
-const WALL_THICK_MM = 250;
 /** Without a wall this close to it, a corner on the map is no corner to stand in. */
 const CORNER_MM = 400;
 /** The middle of anything wider cannot be found without measuring. */
 const WIDEST_DOOR_MM = 1500;
+const LONG_WALL_MM = 1500;
+/** Furniture that stays in its place, with one obvious spot to sit. */
+const SEATS = /^(bed-(single|double|queen|king|super-king)|sofa-[23]seat|armchair|recliner|toilet)$/;
 
-/** Doorways, and corners without furniture. */
+/** Doorways and free corners. Then the middle of a free wall, and furniture to sit on. */
 export const placesOn = (floor: Floor): Place[] => {
   const places: Place[] = [];
   const openings = floor.rooms.flatMap((r) =>
@@ -226,9 +266,14 @@ export const placesOn = (floor: Floor): Place[] => {
       const at = ops.doorCentre(room, door);
       const beside = floor.rooms.filter((r) => r === room || r.points.some((_, i) => nearestOnSegment(at, ops.wallOf(r, i).a, ops.wallOf(r, i).b).distance < WALL_THICK_MM));
       const names = beside.length > 1 ? `between ${beside[0].name} and ${beside[1].name}` : `of ${room.name}`;
-      offer({ id: door.id, at, name: `in the middle of the doorway ${names}`, rooms: beside.map((r) => r.id) });
+      offer({ id: door.id, at, name: `Stand in the middle of the doorway ${names}`, rooms: beside.map((r) => r.id), rough: false });
     }
   }
+  const taken = (at: Pt): boolean =>
+    floor.furniture.some((f) => {
+      const p = rotate(sub(at, f), -f.rotation);
+      return !f.typeId.startsWith('rug') && Math.abs(p.x) < f.width / 2 + 200 && Math.abs(p.y) < f.depth / 2 + 200;
+    });
   for (const room of floor.rooms) {
     room.points.forEach((corner, i) => {
       const along = [room.points.at(i - 1)!, room.points[(i + 1) % room.points.length]].map((p) => ({ length: dist(p, corner), to: sub(p, corner) }));
@@ -237,12 +282,22 @@ export const placesOn = (floor: Floor): Place[] => {
       // Only square corners: in others nobody knows how far they are from it.
       if (Math.abs(a.x * b.x + a.y * b.y) > 0.3) return;
       const at = { x: corner.x + (a.x + b.x) * FROM_WALL_MM, y: corner.y + (a.y + b.y) * FROM_WALL_MM };
-      const taken = floor.furniture.some((f) => {
-        const p = rotate(sub(at, f), -f.rotation);
-        return Math.abs(p.x) < f.width / 2 + 200 && Math.abs(p.y) < f.depth / 2 + 200;
-      });
-      if (!taken && ops.roomAt(floor, at) === room) offer({ id: `${room.id}/${i}`, at, name: `with your back in the marked corner of ${room.name}`, rooms: [room.id] });
+      if (!taken(at) && ops.roomAt(floor, at) === room) offer({ id: `${room.id}/${i}`, at, name: `Stand with your back in the marked corner of ${room.name}`, rooms: [room.id], rough: false });
     });
+  }
+  for (const room of floor.rooms) {
+    room.points.forEach((_, i) => {
+      const { a, b, length } = ops.wallOf(room, i);
+      const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (length < LONG_WALL_MM || openings.some(([p, q]) => nearestOnSegment(middle, p, q).distance < CORNER_MM)) return;
+      const aside = { x: ((a.y - b.y) / length) * FROM_WALL_MM, y: ((b.x - a.x) / length) * FROM_WALL_MM };
+      const at = [add(middle, aside), sub(middle, aside)].find((p) => ops.roomAt(floor, p) === room);
+      if (at && !taken(at)) offer({ id: `${room.id}/wall${i}`, at, name: `Stand with your back against the middle of the marked wall of ${room.name}`, rooms: [room.id], rough: true });
+    });
+  }
+  for (const item of floor.furniture) {
+    const room = SEATS.test(item.typeId) && ops.roomAt(floor, item);
+    if (room) offer({ id: item.id, at: { x: item.x, y: item.y }, name: `Sit in the middle of the marked ${furnitureLabel(item.typeId).toLowerCase()} in ${room.name}`, rooms: [room.id], rough: true });
   }
   return places;
 };
@@ -259,8 +314,11 @@ export const usable = (floor: Floor, sensor: PlacedSensor, at: Pt, reach: Reach)
   return far >= TOO_CLOSE_MM && far <= reach(sensor) && canSee(floor, sensor, at);
 };
 
-/** The places at least one of these sensors can see. */
-export const placesFor = (floor: Floor, sensors: PlacedSensor[], reach: Reach): Place[] => placesOn(floor).filter((p) => sensors.some((s) => usable(floor, s, p.at, reach)));
+const clear = (floor: Floor, sensor: PlacedSensor, at: Pt, reach: Reach): boolean =>
+  usable(floor, sensor, at, reach) && canSee(floor, sensor, at, true) && angleOff(rotate(sub(at, sensor), -sensor.rotation)) <= CLEAR_DEG;
+
+/** The places at least one of these sensors sees well. */
+export const placesFor = (floor: Floor, sensors: PlacedSensor[], reach: Reach): Place[] => placesOn(floor).filter((p) => sensors.some((s) => clear(floor, s, p.at, reach)));
 
 /** The place that tells the most now: for sensors with few spots, and far from the spots they have. */
 export const nextPlace = (floor: Floor, sensors: PlacedSensor[], { spots, skipped }: Pick<Calibration, 'spots' | 'skipped'>, reach: Reach): Place | null => {
@@ -273,13 +331,12 @@ export const nextPlace = (floor: Floor, sensors: PlacedSensor[], { spots, skippe
     if (skipped.includes(place.id) || spots.some((s) => dist(s.at, place.at) < SAME_PLACE_MM)) continue;
     const gain = sensors.reduce((sum, sensor) => {
       const seen = spots.filter((s) => s.seen[sensor.id]);
-      if (seen.length >= ENOUGH_SPOTS || !usable(floor, sensor, place.at, reach)) return sum;
+      if (seen.length >= ENOUGH_SPOTS || !clear(floor, sensor, place.at, reach)) return sum;
       const apart = Math.min(FAR_APART_MM, ...seen.map((s) => dist(s.at, place.at))) / FAR_APART_MM;
-      const off = angleOff(rotate(sub(place.at, sensor), -sensor.rotation));
-      return sum + (apart * (off > 45 ? 0.5 : 1) * 3) / (2 + seen.length);
+      return sum + (apart * 3) / (2 + seen.length);
     }, 0);
     // Not back and forth between rooms.
-    const score = gain * (place.rooms.some((r) => here.includes(r)) ? 1.3 : 1);
+    const score = gain * (place.rooms.some((r) => here.includes(r)) ? 1.3 : 1) * (place.rough ? 0.6 : 1);
     if (score > most) [best, most] = [place, score];
   }
   return best;
@@ -323,7 +380,7 @@ const MEASURE_MS = 3000;
 const EVERY_MS = 100;
 const STILL_MM = 400;
 
-export type Measured = 'ok' | 'nobody' | 'moved' | 'stopped';
+export type Measured = 'ok' | 'nobody' | 'moved' | 'edge' | 'stopped';
 
 /** Listen to sensors for a moment while someone stands still at `at`. */
 export const measure = async (floor: Floor, at: Pt, sensors = floor.sensors): Promise<Measured> => {
@@ -343,14 +400,16 @@ export const measure = async (floor: Floor, at: Pt, sensors = floor.sensors): Pr
   const middle = (list: number[]) => list.toSorted((a, b) => a - b)[list.length >> 1];
   const seen: Record<string, Pt> = {};
   let moved = false;
+  let edge = false;
   for (const [id, list] of Object.entries(samples)) {
     // Seen for less than half of the time is not someone who stands there.
     if (list.length < MEASURE_MS / EVERY_MS / 2) continue;
     const at = { x: middle(list.map((p) => p.x)), y: middle(list.map((p) => p.y)) };
     if (list.filter((p) => dist(p, at) > STILL_MM).length > list.length / 4) moved = true;
+    else if (angleOff(at) > EDGE_DEG) edge = true;
     else seen[id] = at;
   }
-  if (Object.keys(seen).length === 0) return moved ? 'moved' : 'nobody';
+  if (Object.keys(seen).length === 0) return moved ? 'moved' : edge ? 'edge' : 'nobody';
   calibrationStore.set({ spots: [...calibrationStore.get().spots, { at, seen }] });
   return 'ok';
 };

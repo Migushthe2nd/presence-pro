@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { bounds, dist } from '../../../shared/geometry';
 import type { Floor, PlacedSensor, Pt, Room } from '../../../shared/plan';
-import { calibrationStore, chosenSensors, fitSensor, measure, NOTHING_YET, problemOf, reachOf, removeLastSpot, usable, usePlaces, workingSensors, type Fit } from '../calibrate';
+import { calibrationStore, chosenSensors, fitSensor, measure, NOTHING_YET, problemOf, reachOf, removeLastSpot, usable, usePlaces, workingSensors, type Fit, type Place } from '../calibrate';
 import { mapCentre } from '../canvas/Canvas';
 import { isOffline, liveStore } from '../liveStore';
 import * as ops from '../ops';
@@ -28,7 +28,7 @@ uiStore.subscribe(() => {
 });
 
 /** Someone says they stand here. */
-const standAt = async (floor: Floor, at: Pt, sensorId: string | null): Promise<void> => {
+const standAt = async (floor: Floor, at: Pt, sensorId: string | null, place: Place | null): Promise<void> => {
   const sensors = workingSensors(floor, sensorId);
   if (!sensors.some((s) => usable(floor, s, at, reachOf))) {
     return notify(`${sensorId ? 'The sensor' : 'No sensor'} can${sensorId ? 'not' : ''} see you well there: it is too close, too far, behind a wall or at the edge of the view. Choose another place.`, true);
@@ -36,6 +36,11 @@ const standAt = async (floor: Floor, at: Pt, sensorId: string | null): Promise<v
   const result = await measure(floor, at, sensors);
   if (result === 'ok') calibrationStore.set({ picked: null });
   if (result === 'moved') notify('You moved, or someone else did. Stand still and try again.', true);
+  if (result === 'edge') {
+    // Trying again gives the same.
+    if (place) calibrationStore.set({ picked: null, skipped: [...calibrationStore.get().skipped, place.id] });
+    notify('You are at the edge of the view there, where radar can be half a metre off, so that place does not count.', true);
+  }
   if (result === 'nobody') {
     notify(`${sensorId ? 'This sensor did not see' : 'No sensor that can see this place saw'} exactly one person. Are you alone, and is this the right place? Otherwise choose another.`, true);
   }
@@ -57,9 +62,12 @@ const useFits = (floor: Floor, sensorId: string | null): Map<string, Fit> => {
 
 const applyFits = (floor: Floor, all: Map<string, Fit>, sensorId: string | null): void => {
   const fits = new Map([...all].filter(([, fit]) => fit.sure));
-  editFloor(floor.id, (f) => [...fits].reduce((now, [id, { x, y, rotation }]) => ops.updateSensor(now, id, { x, y, rotation }), f));
+  const wrong = [...fits].filter(([, fit]) => !fit.kept);
+  if (wrong.length > 0) editFloor(floor.id, (f) => wrong.reduce((now, [id, { x, y, rotation }]) => ops.updateSensor(now, id, { x, y, rotation }), f));
   finish(sensorId);
-  notify(`Calibrated ${fits.size} sensor${fits.size === 1 ? '' : 's'}. Walk around to check, then press Apply.`);
+  const right = fits.size - wrong.length;
+  const rest = right > 0 ? `${right} ${right === 1 ? 'hangs' : 'hang'} the way you drew ${right === 1 ? 'it' : 'them'}.` : '';
+  notify(wrong.length > 0 ? `Corrected ${wrong.length} sensor${wrong.length === 1 ? '' : 's'}. ${rest} Walk around to check, then press Apply.` : `Nothing to change: ${rest}`);
 };
 
 const sizeOf = (room: Room): string => {
@@ -108,11 +116,11 @@ export const CalibrateHint = ({ floor, sensorId }: { floor: Floor; sensorId: str
   const silent = sensors.filter((s) => !working.includes(s)).map(nameOf);
   const text = ((): string => {
     if (working.length === 0) return 'Waiting for the sensor to come back online.';
-    if (busy) return 'Stand still…';
+    if (busy) return 'Stay still, with the phone against your chest…';
     if (cross) return 'Move and zoom the map until the cross is exactly where you stand.';
-    if (place) return `Stand ${place.name}.`;
+    if (place) return `${place.name}.`;
     if (lacking.length === 0) return 'That is enough.';
-    return `No other doorway or free corner helps. Still ${spots.length > 0 ? 'few spots' : 'no spots'} for ${lacking.join(', ')}: stand anywhere in view and choose Another place.`;
+    return `No other place in the drawing helps. Still ${spots.length > 0 ? 'few spots' : 'no spots'} for ${lacking.join(', ')}: stand anywhere in view and choose Another place.`;
   })();
   const problem = [...fits.values()].map(problemOf).find(Boolean);
   const more = working.length > 0 && (cross || place !== null);
@@ -124,8 +132,8 @@ export const CalibrateHint = ({ floor, sensorId }: { floor: Floor; sensorId: str
       </span>
       {problem && !busy && <span className="problem">{problem}</span>}
       {more && (
-        <button type="button" className="primary" disabled={busy !== null} onClick={() => void standAt(floor, cross ? mapCentre() : place!.at, sensorId)}>
-          I'm standing here
+        <button type="button" className="primary" disabled={busy !== null} onClick={() => void standAt(floor, cross ? mapCentre() : place!.at, sensorId, cross ? null : place)}>
+          I'm here
         </button>
       )}
       {more && !cross && place && (
@@ -156,9 +164,9 @@ export const CalibratePanel = ({ floor, sensorId }: { floor: Floor; sensorId: st
     <>
       <h2>{sensorId ? 'Calibrate position' : 'Calibrate all positions'}</h2>
       <p className="hint">
-        Finds out how {sensorId ? 'this sensor really hangs' : 'the sensors really hang'}. Take your phone with you and go to the places it names. Press the button when you are there, and stand still for 5 seconds. Nobody else should walk around.
+        Finds out how {sensorId ? 'this sensor really hangs' : 'the sensors really hang'}. Take your phone with you and go to the places it names. Press the button when you are there, and stay still for 5 seconds, with the phone against your chest. Nobody else should walk around.
       </p>
-      <p className="hint">Would you rather stand somewhere else? Tap another dashed circle, or skip the place. Three or four places per sensor are enough.</p>
+      <p className="hint">Would you rather stand somewhere else? Tap another dashed circle, or skip the place. Three or four places per sensor are enough. Radar sees one point of your whole body, so 10 or 20 cm does not matter: a sensor only moves when it is clearly drawn wrong.</p>
       <Section title={sensorId ? 'Sensor' : 'Sensors on this floor'}>
         {chosenSensors(floor, sensorId).map((sensor) => {
           const fit = fits.get(sensor.id);
@@ -177,7 +185,7 @@ export const CalibratePanel = ({ floor, sensorId }: { floor: Floor; sensorId: st
                       ? 'No spots yet'
                       : !fit.sure
                         ? 'One spot does not fit how it is drawn. Add another to be sure.'
-                        : `${fit.spots} spot${fit.spots === 1 ? '' : 's'}: turns ${turned!.toFixed(0)}°, moves ${moved!.toFixed(0)} cm`}
+                        : `${fit.spots} spot${fit.spots === 1 ? '' : 's'}: ${fit.kept ? 'hangs the way you drew it' : `turns ${turned!.toFixed(0)}°, moves ${moved!.toFixed(0)} cm`}${fit.spots > 1 && !problem ? `. They fit within ${Math.max(5, Math.round(fit.error / 50) * 5)} cm` : ''}`}
                 </small>
                 {problem && <small className="problem">{problem}</small>}
               </div>

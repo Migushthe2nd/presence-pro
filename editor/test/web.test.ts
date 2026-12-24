@@ -449,6 +449,15 @@ describe('calibration', () => {
     expect(Math.abs(fit.rotation - 12)).toBeLessThan(3);
     expect(fit.error).toBeLessThan(150);
   });
+  test('leaves a sensor alone when the difference can be a body, and not when it is drawn wrong', () => {
+    const places: Array<[number, number]> = [[1000, 3000], [2500, 2000], [600, 1500]];
+    // The chest, the head, a phone in an outstretched hand.
+    const spots = spotsFor(real, places).map((s, i) => ({ ...s, at: { x: s.at.x + [120, -100, 60][i], y: s.at.y + [80, 90, -130][i] } }));
+    expect(fitSensor(home, real, spots)).toMatchObject({ kept: true, x: 1500, y: 0, rotation: 12 });
+    const wrong = fitSensor(home, { ...real, rotation: 3 }, spots)!;
+    expect(wrong.kept).toBe(false);
+    expect(Math.abs(wrong.rotation - 12)).toBeLessThan(4);
+  });
   test('one spot only turns it', () => {
     const fit = fitSensor(home, { ...real, rotation: 0 }, spotsFor(real, [[1500, 2500]]))!;
     expect(fit.x).toBeCloseTo(1500, -2);
@@ -500,21 +509,28 @@ describe('calibration', () => {
     const desk = { id: 'desk', typeId: 'desk', x: 3600, y: 400, width: 800, depth: 800, rotation: 0, mirrored: false };
     const both = [room(), room({ id: 'r2', name: 'Hall', points: home.rooms[1].points, doors: [{ ...room().doors[0], id: 'same', segment: 0, position: 0.7 }] })];
     const places = placesOn({ ...home, rooms: both, furniture: [desk] });
-    expect(places.map((p) => [p.id, p.at.x, p.at.y])).toEqual([
+    expect(places.filter((p) => !p.rough).map((p) => [p.id, p.at.x, p.at.y])).toEqual([
       ['d1', 3000, 3000],
       ['r1/0', 300, 300], ['r1/2', 3700, 2700], ['r1/3', 300, 2700],
       ['r2/0', 300, 3300], ['r2/1', 3700, 3300], ['r2/2', 3700, 4700], ['r2/3', 300, 4700],
     ]);
-    expect(places[0].name).toBe('in the middle of the doorway between Room and Hall');
+    expect(places[0].name).toBe('Stand in the middle of the doorway between Room and Hall');
+    // Where nobody has to measure either, but less exactly.
+    const bed = { ...desk, id: 'bed', typeId: 'bed-double', x: 2000, y: 1000 };
+    const rough = placesOn({ ...home, furniture: [desk, bed] }).filter((p) => p.rough);
+    expect(rough.map((p) => p.id)).toEqual(['r1/wall0', 'r1/wall1', 'r1/wall2', 'r1/wall3', 'r2/wall0', 'r2/wall1', 'r2/wall2', 'r2/wall3', 'bed']);
+    expect(rough[1].at).toEqual({ x: 3700, y: 1500 });
+    expect(rough.at(-1)).toMatchObject({ at: { x: 2000, y: 1000 }, name: 'Sit in the middle of the marked double bed in Room' });
     // Open plan: no wall between the rooms, so no corners there either. The other room has the opening.
     const wide = { ...room().doors[0], segment: 2, position: 0.5, width: 4000, style: 'opening' as const };
     const open = placesOn({ ...home, rooms: [room({ doors: [wide] }), home.rooms[1]] });
-    expect(open.map((p) => p.id)).toEqual(['r1/0', 'r1/1', 'r2/2', 'r2/3']);
+    expect(open.filter((p) => !p.rough).map((p) => p.id)).toEqual(['r1/0', 'r1/1', 'r2/2', 'r2/3']);
     // A small room drawn over a corner of a large one.
     const small = room({ id: 'bath', name: 'Bath', points: ops.rectangle({ x: 0, y: 0 }, { x: 1500, y: 1500 }), doors: [] });
     expect(placesOn({ ...home, rooms: [room({ doors: [] }), small] }).filter((p) => p.at.x < 500 && p.at.y < 500).map((p) => p.id)).toEqual(['bath/0']);
   });
   test('sends someone to places far apart that the sensor can see, and then stops', () => {
+    const upperLeft = { id: 's3', x: 3000, y: 0, rotation: 0, settings: {} };
     const sensor = { id: 's1', x: 100, y: 100, rotation: -45, settings: {} };
     const route = (sensors: Floor['sensors'], reach = 6000, skipped: string[] = []): string[] => {
       const spots: Spot[] = [];
@@ -526,8 +542,15 @@ describe('calibration', () => {
     };
     const one = route([sensor]);
     expect(one).toHaveLength(4);
-    expect(one).toEqual(expect.arrayContaining(['r1/1', 'r1/3', 'd1']));
-    expect(route([sensor], 3000)).toEqual(['r1/3']);
+    // Not to the near corners: they are at the edge of its view.
+    expect(one).toEqual(['d1', 'r1/wall1', 'r1/2', 'r1/wall2']);
+    expect(route([sensor], 3000)).toEqual([]);
+    // Nobody is sent to another room for it, because the door can be closed.
+    expect(canSee(home, upperLeft, { x: 3000, y: 4500 })).toBe(true);
+    expect(canSee(home, upperLeft, { x: 3000, y: 4500 }, true)).toBe(false);
+    // An opening right around the corner does not open the wall that is crossed.
+    const corner = { ...home, rooms: [room({ doors: [] }), room({ id: 'r2', points: ops.rectangle({ x: 0, y: 3000 }, { x: 2000, y: 5000 }), doors: [{ ...room().doors[0], segment: 1, position: 0.2, width: 700, style: 'opening' }] })] };
+    expect(canSee(corner, { ...upperLeft, x: 1900 }, { x: 1900, y: 4500 })).toBe(false);
     expect(route([sensor], 6000, ['d1'])).not.toContain('d1');
     const across = { id: 's2', x: 3900, y: 4900, rotation: 135, settings: {} };
     expect(route([sensor, across]).some((id) => id.startsWith('r2'))).toBe(true);
