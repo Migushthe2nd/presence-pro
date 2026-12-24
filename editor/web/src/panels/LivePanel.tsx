@@ -2,7 +2,7 @@ import type { Floor, Room, Zone } from '../../../shared/plan';
 import { historyStore, usePresence } from '../history';
 import { liveStore } from '../liveStore';
 import * as ops from '../ops';
-import { select, uiStore } from '../ui';
+import { openItem, uiStore } from '../ui';
 import { Section } from './controls';
 import { SensorRow } from './SensorsPanel';
 
@@ -20,7 +20,7 @@ const ZoneState = ({ zone }: { zone: Zone }) => {
   const count = usePresence(zone.id);
   const selected = uiStore.use((s) => s.selection?.id === zone.id);
   return (
-    <button type="button" className={`list-item ${selected ? 'selected' : ''}`} onClick={() => select('zone', zone.id)}>
+    <button type="button" className={`list-item ${selected ? 'selected' : ''}`} onClick={() => openItem('zone', zone.id)}>
       <span>
         <span className={`dot ${count ? 'on' : ''}`} />
         {zone.name}
@@ -32,7 +32,7 @@ const ZoneState = ({ zone }: { zone: Zone }) => {
 
 const RoomState = ({ room, zones }: { room: Room; zones: Zone[] }) => (
   <section>
-    <button type="button" className="sensor-heading" onClick={() => select('room', room.id)}>
+    <button type="button" className="sensor-heading" onClick={() => openItem('room', room.id)}>
       <h3>{room.name}</h3>
       <Presence id={room.id} />
     </button>

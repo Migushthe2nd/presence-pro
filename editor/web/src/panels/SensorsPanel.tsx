@@ -2,7 +2,7 @@ import { MAX_HOLD, MAX_OFF_DELAY, SHARED_SETTINGS, type Delays, type Floor, type
 import { isOffline, liveStore, settingsToFix, useSensorInfo } from '../liveStore';
 import { editPlan, planStore } from '../planStore';
 import { showValue, valueOf, without } from '../settings';
-import { openSensor, sensorColor, setTool, uiStore } from '../ui';
+import { openItem, sensorColor, setTool, uiStore } from '../ui';
 import { HOLD_HELP, OFF_DELAY_HELP } from './AreaFields';
 import { CalibratePanel, startCalibration } from './CalibratePanel';
 import { NumberField, Section, Toggle } from './controls';
@@ -22,7 +22,7 @@ export const SensorRow = ({ sensor }: { sensor: PlacedSensor }) => {
   const plan = planStore.use((s) => s.plan);
   const status = liveStore.use((s) => (isOffline(s, info) ? 'Offline' : settingsToFix(s.states, info!).length > 0 ? 'Check its settings' : 'Online'));
   return (
-    <button type="button" className="list-item" onClick={() => openSensor(sensor.id)}>
+    <button type="button" className="list-item" onClick={() => openItem('sensor', sensor.id)}>
       <span>
         <span className="swatch" style={{ background: sensorColor(plan, sensor.id) }} />
         {info?.name ?? 'Unknown sensor'}

@@ -101,9 +101,10 @@ export const setTool = (tool: Tool): void => uiStore.set({ tool, draft: [], sele
 export const stopTool = (): void => uiStore.set({ tool: SELECT, draft: [] });
 export const select = (kind: Selection['kind'], id: string): void => 
   uiStore.set({ selection: { kind, id }, corner: null, tool: SELECT, draft: [] });
-export const openSensor = (id: string): void => {
-  setMode('sensors');
-  select('sensor', id);
+/** Go to the tab where it can be changed. */
+export const openItem = (kind: Selection['kind'], id: string): void => {
+  setMode((Object.keys(EDITS) as Mode[]).find((mode) => (EDITS[mode] as readonly unknown[]).includes(kind))!);
+  select(kind, id);
 };
 export const deselect = (): void => uiStore.set({ selection: null, corner: null });
 export const showFloor = (floorId: string): void => {

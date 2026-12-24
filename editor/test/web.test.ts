@@ -11,7 +11,7 @@ import * as ops from '../web/src/ops';
 import { applyPlan, editFloor, keepMine, loadPlan, loadTheirs, planStore, saveNow, undo } from '../web/src/planStore';
 import { settingChanges, showValue, valueOf } from '../web/src/settings';
 import { snap } from '../web/src/snap';
-import { canEdit, setMode } from '../web/src/ui';
+import { canEdit, openItem, setMode, uiStore } from '../web/src/ui';
 
 const room = (over: Partial<Room> = {}): Room => ({
   id: 'r1', name: 'Room', material: 'none', points: ops.rectangle({ x: 0, y: 0 }, { x: 4000, y: 3000 }),
@@ -415,6 +415,9 @@ test('every tab changes only its own things', () => {
   const kinds = ['room', 'door', 'furniture', 'sensor', 'zone', null];
   const editable = (['live', 'layout', 'sensors', 'zones'] as const).map((mode) => (setMode(mode), kinds.filter(canEdit)));
   expect(editable).toEqual([[], ['room', 'door', 'furniture'], ['sensor'], ['zone']]);
+  // From the list in Live, everything opens where it can be changed.
+  const opened = (['room', 'sensor', 'zone'] as const).map((kind) => (setMode('live'), openItem(kind, 'x'), [uiStore.get().mode, uiStore.get().selection?.kind]));
+  expect(opened).toEqual([['layout', 'room'], ['sensors', 'sensor'], ['zones', 'zone']]);
 });
 
 test('on a wall shared by two rooms, the side you click on counts', () => {
