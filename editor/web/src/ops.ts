@@ -10,7 +10,7 @@ import {
   sample,
   signedArea,
 } from '../../shared/geometry';
-import type { Door, Floor, Furniture, PlacedSensor, Pt, Room, Zone, ZoneType } from '../../shared/plan';
+import type { Door, Floor, Furniture, PlacedSensor, Plan, Pt, Room, Zone, ZoneType } from '../../shared/plan';
 
 /** Pure changes to a floor. Each returns a new floor and leaves the old one untouched. */
 
@@ -35,7 +35,39 @@ export const updateDoor = (floor: Floor, id: string, change: Partial<Door>): Flo
   rooms: floor.rooms.map((r) => ({ ...r, doors: r.doors.map((d) => (d.id === id ? { ...d, ...change } : d)) })),
 });
 
+/** What can be selected and moved with others of its kind. */
+export type Many = 'furniture' | 'zone';
+
+export const moveItems = (floor: Floor, kind: Many, ids: readonly string[], delta: Pt): Floor =>
+  kind === 'furniture'
+    ? { ...floor, furniture: floor.furniture.map((f) => (ids.includes(f.id) ? { ...f, ...add(f, delta) } : f)) }
+    : { ...floor, zones: floor.zones.map((z) => (ids.includes(z.id) ? { ...z, points: z.points.map((p) => add(p, delta)) } : z)) };
+
+/** Everything with its middle inside a box. */
+export const itemsIn = (floor: Floor, kind: Many, a: Pt, b: Pt): string[] => {
+  const box = bounds([a, b]);
+  const middleOf = (points: Pt[]): Pt => {
+    const { minX, minY, maxX, maxY } = bounds(points);
+    return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+  };
+  const items = kind === 'furniture' ? floor.furniture.map((f) => ({ id: f.id, at: f as Pt })) : floor.zones.map((z) => ({ id: z.id, at: middleOf(z.points) }));
+  return items.filter(({ at }) => at.x >= box.minX && at.x <= box.maxX && at.y >= box.minY && at.y <= box.maxY).map((i) => i.id);
+};
+
 // Doors
+
+/** Join two doors on different floors with stairs, or take the stairs of a door away. A door has one staircase. */
+export const linkStairs = (plan: Plan, door: string, other: string | null): Plan => {
+  const ends = [door, other];
+  const stairsOf = (d: Door): string | null => {
+    if (ends.includes(d.id)) return d.id === door ? other : door;
+    return ends.includes(d.stairs) ? null : d.stairs;
+  };
+  return {
+    ...plan,
+    floors: plan.floors.map((f) => ({ ...f, rooms: f.rooms.map((r) => ({ ...r, doors: r.doors.map((d) => ({ ...d, stairs: stairsOf(d) })) })) })),
+  };
+};
 
 export const wallOf = (room: Room, segment: number): { a: Pt; b: Pt; length: number } => {
   const a = room.points[segment];

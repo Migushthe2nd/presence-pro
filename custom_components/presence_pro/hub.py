@@ -21,7 +21,7 @@ from .const import DOMAIN, LOGGER
 from .geometry import in_polygon, rotate, sample
 from .plan import Plan, empty_plan, outline, parse_plan, room_of_zone, wanted_settings, with_delays
 from .sensors import Sensor, action_for, find_sensors, installation_angle, is_online, load_profiles, targets
-from .tracker import FloorMap, Reading, Tracker
+from .tracker import FloorMap, Reading, Tracker, use_stairs
 
 type PresenceProConfigEntry = ConfigEntry[Hub]
 
@@ -333,6 +333,8 @@ class Hub:
         for floor_id, tracker in self._trackers.items():
             tracker.online = self._online
             tracker.update(now, self._readings(tracker.floor))
+        use_stairs(self._trackers.values())
+        for floor_id, tracker in self._trackers.items():
             counts |= tracker.counts
             if floor_id in self.areas:
                 counts[floor_id] = tracker.total

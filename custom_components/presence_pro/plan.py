@@ -91,6 +91,8 @@ _FLOOR = {
                     vol.Required("style"): vol.In(["single", "double", "sliding", "opening"]),
                     vol.Required("swing"): vol.In(["in", "out"]),
                     vol.Required("hinge"): vol.In(["left", "right"]),
+                    # The door on another floor where the stairs behind this one come out.
+                    vol.Optional("stairs", default=None): vol.Any(None, _id),
                 }
             ],
             vol.Optional("hold", default=None): vol.Any(None, _HOLD),
@@ -170,6 +172,12 @@ def parse_plan(value: Any) -> Plan:
         for room in floor["rooms"]:
             if any(d["segment"] >= len(room["points"]) for d in room["doors"]):
                 raise vol.Invalid(f"A door of {room['name']} is on a wall that does not exist")
+    # Stairs join two doors on different floors. When one of them is gone, so are the stairs.
+    doors = {d["id"]: (f["id"], d) for f in floors for r in f["rooms"] for d in r["doors"]}
+    for floor_id, door in doors.values():
+        other_floor, other = doors.get(door["stairs"], (floor_id, door))
+        if other_floor == floor_id or other["stairs"] != door["id"]:
+            door["stairs"] = None
     return plan
 
 

@@ -2,7 +2,7 @@ import type { Floor, Pt, ZoneType } from '../../shared/plan';
 import * as ops from './ops';
 import { editFloor, planStore } from './planStore';
 import { newId } from './store';
-import { select, uiStore } from './ui';
+import { select, selectMany, uiStore } from './ui';
 
 /** Actions that add something to the floor and select it. */
 
@@ -46,17 +46,16 @@ export const createFurniture = (floor: Floor, typeId: string, size: { width: num
 
 export const createDoor = (floor: Floor, at: Pt, reach: number): boolean => {
   const id = newId();
-  const next = ops.placeDoor(floor, { id, width: 800, style: 'single', swing: 'in', hinge: 'left' }, at, reach);
+  const next = ops.placeDoor(floor, { id, width: 800, style: 'single', swing: 'in', hinge: 'left', stairs: null }, at, reach);
   if (!next) return false;
   editFloor(floor.id, () => next);
   select('door', id);
   return true;
 };
 
-export const duplicateFurniture = (floor: Floor, id: string): void => {
-  const source = floor.furniture.find((f) => f.id === id);
-  if (!source) return;
-  const copy = { ...source, id: newId(), x: source.x + 200, y: source.y + 200 };
-  editFloor(floor.id, (f) => ({ ...f, furniture: [...f.furniture, copy] }));
-  select('furniture', copy.id);
+export const duplicateFurniture = (floor: Floor, ids: readonly string[]): void => {
+  const copies = floor.furniture.filter((f) => ids.includes(f.id)).map((f) => ({ ...f, id: newId(), x: f.x + 200, y: f.y + 200 }));
+  if (copies.length === 0) return;
+  editFloor(floor.id, (f) => ({ ...f, furniture: [...f.furniture, ...copies] }));
+  selectMany('furniture', copies.map((f) => f.id));
 };

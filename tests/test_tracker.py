@@ -9,7 +9,7 @@ import pytest
 
 from custom_components.presence_pro.geometry import distance, rotate
 from custom_components.presence_pro.plan import parse_plan, with_delays
-from custom_components.presence_pro.tracker import FloorMap, Reading, Tracker
+from custom_components.presence_pro.tracker import FloorMap, Reading, Tracker, use_stairs
 
 STEP = 0.2
 
@@ -434,3 +434,93 @@ def test_becomes_idle() -> None:
     assert run.tracker.busy
     run.wait(20)
     assert not run.tracker.busy
+
+
+class House:
+    """Two floors with stairs between their halls."""
+
+    def __init__(self, seed: int, linked: bool = True) -> None:
+        def stairs(door: str, other: str) -> Callable[[dict], None]:
+            def add(floor: dict) -> None:
+                hall = next(r for r in floor["rooms"] if r["id"] == "hall")
+                opening = {"id": door, "segment": 2, "position": 0.49, "width": 900, "stairs": other if linked else None}
+                hall["doors"].append(opening)
+
+            return add
+
+        self.floors = [Run(stairs("up", "down"), seed), Run(stairs("down", "up"), seed + 100)]
+
+    def wait(self, seconds: float, down: tuple[Pt, ...] = (), up: tuple[Pt, ...] = ()) -> list[int]:
+        for _ in range(round(seconds / STEP)):
+            for floor, people in zip(self.floors, (down, up), strict=True):
+                floor.wait(STEP, *people)
+            use_stairs(floor.tracker for floor in self.floors)
+        return [floor.tracker.total for floor in self.floors]
+
+    def climb(self, seconds: float, others: tuple[Pt, ...] = ()) -> list[int]:
+        """Walk to the stairs, be out of sight for a while and arrive upstairs."""
+        for x, y in ((6200, 4700), (5800, 4700), (5400, 4700), (5000, 4800), (4700, 4900), (4600, 5100), (4600, 5300)):
+            self.wait(0.4, (*others, (x, y)))
+        self.wait(seconds, others)
+        for x, y in ((4600, 5300), (4600, 5100), (4600, 4900)):
+            self.wait(0.4, others, ((x, y),))
+        return self.wait(0.4, others, ((4500, 4800),))
+
+
+@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("seconds", [1, 6, 12])
+def test_who_takes_the_stairs_is_on_one_floor(seed: int, seconds: float) -> None:
+    assert House(seed).climb(seconds) == [0, 1]
+    assert House(seed, linked=False).climb(seconds) == [1, 1]
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_who_stays_downstairs_is_not_the_one_on_the_stairs(seed: int) -> None:
+    assert House(seed).climb(6, others=((2500, 1300),)) == [1, 1]
+    # Someone upstairs who was there all along has nothing to do with who is in the hall downstairs.
+    house = House(seed)
+    house.wait(12, up=((4600, 4900),))
+    assert house.wait(8, ((4600, 5000),), ((4600, 4900),)) == [1, 1]
+
+
+def test_radar_that_repeats_who_went_upstairs() -> None:
+    def floor(door: str, other: str) -> Tracker:
+        points = [{"x": x, "y": y} for x, y in ((0, 0), (4000, 0), (4000, 4000), (0, 4000))]
+        doors = [{"id": door, "segment": 2, "position": 0.5, "width": 900, "stairs": other}]
+        rooms = [{"id": "hall", "points": points, "doors": doors, "offDelay": 15, "hold": 120}]
+        return Tracker(FloorMap({"rooms": rooms, "zones": [], "sensors": [{"id": "s", "x": 2000, "y": 0, "rotation": 0}]}))
+
+    down, up = floor("up", "down"), floor("down", "up")
+    for i in range(300):
+        at = (2000.0, min(1000.0 + i * 200, 3700.0))
+        down.update(i * STEP, [Reading("s", 1, at)])
+        up.update(i * STEP, [Reading("s", 1, (2000.0 + i, 3600.0))] if i > 25 else [])
+        use_stairs([down, up])
+        if 2 < i < 26:
+            assert (down.total, up.total) == (1, 0)
+        elif i > 27:
+            # The radar downstairs keeps repeating their last place.
+            assert (down.total, up.total) == (0, 1)
+
+
+def test_stairs_only_lead_to_the_other_floor() -> None:
+    """What is behind the stairs on the same floor is another room, but not through this opening."""
+    house = plan()
+    house["floors"][0]["rooms"][2]["doors"].append(
+        {"id": "up", "segment": 0, "position": 0.3, "width": 900, "style": "opening", "swing": "in", "hinge": "left"}
+    )
+    door = house["floors"][0]["rooms"][2]["doors"][-1]
+    at = (2700, 4000)
+    floor = with_delays(parse_plan(house)["floors"][0], {"offDelay": 15, "hold": 120})
+    assert FloorMap(floor).near_door(at, "hall", "living")
+    house["floors"].append({"id": "first", "name": "First", "furniture": [], "sensors": [], "zones": [], "rooms": [
+        {"id": "landing", "name": "Landing", "points": house["floors"][0]["rooms"][2]["points"],
+         "doors": [{**door, "id": "down", "stairs": "up"}]},
+    ]})  # fmt: skip
+    # Both ends have to agree.
+    assert all(d["stairs"] is None for f in parse_plan(house)["floors"] for r in f["rooms"] for d in r["doors"])
+    door["stairs"] = "down"
+    parsed = parse_plan(house)
+    assert parsed["floors"][1]["rooms"][0]["doors"][0]["stairs"] == "up"
+    floor = with_delays(parsed["floors"][0], {"offDelay": 15, "hold": 120})
+    assert not FloorMap(floor).near_door(at, "hall", "living")

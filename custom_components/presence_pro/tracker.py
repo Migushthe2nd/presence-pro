@@ -63,6 +63,10 @@ EXIT_REACH_MM = 1200
 BEYOND_MM = 500
 ARRIVED_S = 10.0
 SMOOTHING_S = 0.25
+# How long someone can be on the stairs.
+STAIRS_S = 30.0
+# Behind stairs is another floor, so no sensor of this one sees anybody there.
+UPSTAIRS: Pt = (math.inf, math.inf)
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,11 +142,19 @@ class FloorMap:
         self.exits: dict[str, list[tuple[Pt, Pt]]] = {i: [] for i in self.rooms}
         # Every opening: middle, half the width, and the rooms it leads to.
         self.doors: list[tuple[Pt, float, set[str]]] = []
+        # Per door with stairs: where it is, and the door on another floor where they come out.
+        self.stairs: dict[str, tuple[Pt, str]] = {}
         for room in floor["rooms"]:
             corners = outline(room)
             for door in room["doors"]:
                 a, b = corners[door["segment"]], corners[(door["segment"] + 1) % len(corners)]
                 at = (a[0] + (b[0] - a[0]) * door["position"], a[1] + (b[1] - a[1]) * door["position"])
+                if door.get("stairs"):
+                    # What is behind this wall on this floor does not matter.
+                    self.stairs[door["id"]] = (at, door["stairs"])
+                    self.doors.append((at, door["width"] / 2, {room["id"]}))
+                    self.exits[room["id"]].append((at, UPSTAIRS))
+                    continue
                 length = distance(a, b) or 1
                 aside = ((a[1] - b[1]) / length * BEYOND_MM, (b[0] - a[0]) / length * BEYOND_MM)
                 sides = [(at[0] + aside[0], at[1] + aside[1]), (at[0] - aside[0], at[1] - aside[1])]
@@ -243,6 +255,8 @@ class Person:
     path: list[tuple[float, Pt]] = field(default_factory=list)
     # The room and place where they were first seen, until it is clear where they came from.
     origin: tuple[str, Pt] | None = None
+    # Where they were first seen, until they turn out to have used the stairs.
+    first: Pt | None = None
     # When a sensor last saw them move.
     moved: float = 0.0
     # Until when they are believed to sit still where no sensor sees them any more.
@@ -408,6 +422,44 @@ class Tracker:
             self._same |= presence.update(now, self._inside(area), self.people)
         self._count()
 
+    def arrived(self, door: Pt) -> list[Person]:
+        """Return who just came in through a door, and is not someone who was lost on this floor."""
+        return [
+            p
+            for p in self.people.values()
+            if p.confirmed
+            and p.first
+            and self._last - p.born <= ARRIVED_S
+            and p.id not in self._same
+            and (away := distance(p.first, door)) <= EXIT_REACH_MM
+            and all(away <= distance(p.first, at) for at, _ in self.floor.exits.get(p.room or "", ()))
+        ]
+
+    def leave(self, door: Pt, before: float) -> bool:
+        """Let go of who was last seen at a door before this moment, because they turned up on another floor.
+
+        Someone who still moves here is someone else.
+        """
+        seen: dict[int, float] = {}
+        for presence in self._presence.values():
+            for i, member in presence.members.items():
+                last = self.people[i].moved if i in self.people else member.seen
+                since = before - STAIRS_S
+                if distance(member.at, door) <= EXIT_REACH_MM and since <= last < self._last - COAST_S:
+                    seen[i] = last
+        if not seen:
+            return False
+        gone = max(seen, key=lambda i: seen[i])
+        if person := self.people.get(gone):
+            for sensor, link in person.links.items():
+                # Radars repeat the last place of someone who is lost. That is not a new person.
+                self._still[sensor, link.target] = (link.at, -math.inf)
+            self._remove(person)
+        for presence in self._presence.values():
+            presence.members.pop(gone, None)
+        self._count()
+        return True
+
     def _count(self) -> None:
         """Count everyone once. Someone who is lost in one room and turns up in another is one person on the floor."""
         everyone = [entry for p in self._presence.values() for entry in p.members.items()]
@@ -481,6 +533,7 @@ class Tracker:
         room = self.floor.room_at(link.at)
         person = Person(next(self._ids), link.at, now, now, room, links={sensor: link})
         person.origin = (room, link.at) if room else None
+        person.first = link.at
         self.people[person.id] = person
 
     def _sort_out(self, now: float, person: Person) -> None:
@@ -771,3 +824,17 @@ class Tracker:
 
     def _zones_at(self, at: Pt, room: str | None) -> list[str]:
         return [z.id for z in self.floor.zones if (z.room is None or z.room == room) and in_polygon(at, z.corners)]
+
+
+def use_stairs(trackers: Iterable[Tracker]) -> None:
+    """Let everyone who comes off the stairs leave the floor they came from. Nobody is on two floors."""
+    trackers = list(trackers)
+    ends = {door: (tracker, at) for tracker in trackers for door, (at, _) in tracker.floor.stairs.items()}
+    for tracker in trackers:
+        for at, other in tracker.floor.stairs.values():
+            if other not in ends:
+                continue
+            origin, door = ends[other]
+            for person in tracker.arrived(at):
+                if origin.leave(door, person.born):
+                    person.first = None

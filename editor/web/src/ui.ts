@@ -1,5 +1,6 @@
 import type { Floor, Plan, Pt, ZoneType } from '../../shared/plan';
 import { closeHistory } from './history';
+import type { Many } from './ops';
 import { planStore } from './planStore';
 import { createStore } from './store';
 
@@ -34,6 +35,8 @@ export interface UiState {
   mode: Mode;
   floorId: string | null;
   selection: Selection | null;
+  /** Ids of others of the same kind that are selected as well. */
+  also: readonly string[];
   /** Corner of the selected room or zone that was clicked last. */
   corner: number | null;
   tool: Tool;
@@ -54,6 +57,7 @@ export interface UiState {
 }
 
 const SELECT: Tool = { kind: 'select' };
+const NOTHING = { selection: null, also: [], corner: null } satisfies Partial<UiState>;
 const PREFS = 'presence-pro-view';
 
 type Prefs = Pick<UiState, 'mode' | 'floorId' | 'snap' | 'coverage' | 'furniture'>;
@@ -72,8 +76,7 @@ export const uiStore = createStore<UiState>({
   coverage: true,
   furniture: true,
   ...loadPrefs(),
-  selection: null,
-  corner: null,
+  ...NOTHING,
   tool: SELECT,
   draft: [],
   dialog: null,
@@ -95,21 +98,36 @@ uiStore.subscribe(() => {
 
 export const setMode = (mode: Mode): void => {
   if (mode !== 'live') closeHistory();
-  uiStore.set({ mode, tool: SELECT, draft: [], selection: null, corner: null });
+  uiStore.set({ mode, tool: SELECT, draft: [], ...NOTHING });
 };
-export const setTool = (tool: Tool): void => uiStore.set({ tool, draft: [], selection: null, corner: null });
+export const setTool = (tool: Tool): void => uiStore.set({ tool, draft: [], ...NOTHING });
 export const stopTool = (): void => uiStore.set({ tool: SELECT, draft: [] });
 export const select = (kind: Selection['kind'], id: string): void => 
-  uiStore.set({ selection: { kind, id }, corner: null, tool: SELECT, draft: [] });
+  uiStore.set({ selection: { kind, id }, also: [], corner: null, tool: SELECT, draft: [] });
+/** What more than one can be selected of in this mode. */
+export const manyKind = (): Many | null => ({ live: null, layout: 'furniture', sensors: null, zones: 'zone' } as const)[uiStore.get().mode];
+export const selectedIds = (kind: Selection['kind']): readonly string[] => {
+  const { selection, also } = uiStore.get();
+  return selection?.kind === kind ? [selection.id, ...also] : [];
+};
+export const selectMany = (kind: Many, ids: readonly string[]): void => {
+  if (ids.length === 0) return deselect();
+  select(kind, ids[0]);
+  uiStore.set({ also: ids.slice(1) });
+};
+export const toggleSelected = (kind: Many, id: string): void => {
+  const ids = selectedIds(kind);
+  selectMany(kind, ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]);
+};
 /** Go to the tab where it can be changed. */
 export const openItem = (kind: Selection['kind'], id: string): void => {
   setMode((Object.keys(EDITS) as Mode[]).find((mode) => (EDITS[mode] as readonly unknown[]).includes(kind))!);
   select(kind, id);
 };
-export const deselect = (): void => uiStore.set({ selection: null, corner: null });
+export const deselect = (): void => uiStore.set(NOTHING);
 export const showFloor = (floorId: string): void => {
   closeHistory();
-  uiStore.set({ floorId, selection: null, corner: null, tool: SELECT, draft: [], fit: uiStore.get().fit + 1 });
+  uiStore.set({ floorId, ...NOTHING, tool: SELECT, draft: [], fit: uiStore.get().fit + 1 });
 };
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;

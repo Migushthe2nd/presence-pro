@@ -19,7 +19,7 @@ type Aspects = Record<string, unknown>;
 const roomAspects = (room: Room, floor: Floor, delays: Delays): Aspects => ({
   name: room.name,
   shape: corners(room.points),
-  doors: room.doors.map((d) => `${d.segment}/${d.position}/${d.width}`).sort().join(),
+  doors: room.doors.map((d) => `${d.segment}/${d.position}/${d.width}/${d.stairs}`).sort().join(),
   area: room.areaId,
   delay: room.offDelay ?? delays.offDelay,
   'sitting still': room.hold ?? delays.hold,

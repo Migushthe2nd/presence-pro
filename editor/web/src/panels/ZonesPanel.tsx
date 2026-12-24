@@ -8,7 +8,7 @@ import { editFloor, planStore } from '../planStore';
 import { select, sensorColor, uiStore } from '../ui';
 import { AreaFields, Entities } from './AreaFields';
 import { Back, Section, SelectField, TextField, Toggle } from './controls';
-import { CornerButton } from './LayoutPanel';
+import { CornerButton, GroupPanel, MORE_HINT } from './LayoutPanel';
 
 const TYPE_HELP: Record<ZoneType, string> = {
   regular: 'Gets its own occupancy and people count in Home Assistant.',
@@ -116,13 +116,17 @@ export const zonesByRoom = (floor: Floor): Array<{ id: string; name: string; zon
 
 export const ZonesPanel = ({ floor }: { floor: Floor }) => {
   const selection = uiStore.use((s) => s.selection);
+  const also = uiStore.use((s) => s.also);
+  // Undo can take some of them away.
+  const count = floor.zones.filter((i) => i.id === selection?.id || also.includes(i.id)).length;
+  if (selection && also.length > 0 && count > 1) return <GroupPanel floor={floor} selection={selection} count={count} />;
   const zone = selection?.kind === 'zone' && floor.zones.find((z) => z.id === selection.id);
   // A name like "Zone 3" was given by the editor, so offer to type a real one.
   if (zone) return <ZonePanel key={zone.id} floor={floor} zone={zone} isNew={/^(Zone|Exclusion) \d+$/.test(zone.name) && window.innerWidth > 760} />;
   return (
     <>
       <h2>Zones</h2>
-      <p className="hint">Every room already has its own occupancy. Draw a zone for a place inside a room, like a bed or a desk. All sensors that see it work together.</p>
+      <p className="hint">Every room already has its own occupancy. Draw a zone for a place inside a room, like a bed or a desk. All sensors that see it work together.{floor.zones.length > 1 && ` ${MORE_HINT}`}</p>
       {zonesByRoom(floor).map((group) => (
         <Section key={group.id} title={group.name}>
           {group.zones.map((z) => (

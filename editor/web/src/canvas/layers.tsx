@@ -75,6 +75,9 @@ const DoorShape = ({ room, index, px, selected, active }: { room: Room; index: n
       {door.style === 'sliding' && (
         <path d={`M${door.hinge === 'left' ? -half : 0} ${inward * 20}h${half}`} className="door-leaf" strokeWidth={4 * px} />
       )}
+      {door.stairs && (
+        <path d={[1, 2, 3, 4].map((step) => `M${-half} ${-inward * step * 180}h${door.width}`).join('')} className="door-leaf" strokeWidth={1.5 * px} />
+      )}
       {active && <rect x={-half} y={-Math.max(150, 12 * px)} width={door.width} height={2 * Math.max(150, 12 * px)} fill="transparent" />}
       {selected && <rect x={-half} y={-WALL_MM} width={door.width} height={WALL_MM * 2} className="outline" strokeWidth={2 * px} />}
     </g>
@@ -102,7 +105,7 @@ export const Walls = memo(({ floor, px, selected, active }: LayerProps & { activ
   </g>
 ));
 
-export const FurnitureLayer = memo(({ floor, px, selected, active }: LayerProps & { active: boolean }) => (
+export const FurnitureLayer = memo(({ floor, px, selected, also, active }: LayerProps & { also: readonly string[]; active: boolean }) => (
   <g opacity={active ? 1 : 0.55}>
     {floor.furniture.map((item) => (
       <g
@@ -113,7 +116,7 @@ export const FurnitureLayer = memo(({ floor, px, selected, active }: LayerProps 
         className={active ? 'hit' : 'quiet'}
       >
         <g transform={`scale(${(item.mirrored ? -1 : 1) * (item.width / 100)} ${item.depth / 100}) translate(-50 -50)`}>{furnitureShapes(item.typeId)}</g>
-        {item.id === selected && (
+        {(item.id === selected || (selected && also.includes(item.id))) && (
           <rect x={-item.width / 2} y={-item.depth / 2} width={item.width} height={item.depth} className="outline" strokeWidth={2 * px} />
         )}
       </g>
@@ -142,7 +145,7 @@ const ZoneShape = memo(({ zone, px, selected, active, labels }: { zone: Zone; px
   );
 });
 
-export const Zones = ({ floor, px, selected, active, labels }: LayerProps & { active: boolean; labels: boolean }) => {
+export const Zones = ({ floor, px, selected, also = [], active, labels }: LayerProps & { also?: readonly string[]; active: boolean; labels: boolean }) => {
   // Small zones on top, so a zone inside another one can still be clicked.
   const ordered = [...floor.zones].sort(
     (a, b) => Number(a.id === selected) - Number(b.id === selected) || Math.abs(signedArea(b.points)) - Math.abs(signedArea(a.points)),
@@ -154,7 +157,7 @@ export const Zones = ({ floor, px, selected, active, labels }: LayerProps & { ac
           key={zone.id}
           zone={zone}
           px={px}
-          selected={zone.id === selected}
+          selected={zone.id === selected || (selected !== null && also.includes(zone.id))}
           active={active}
           labels={labels}
         />

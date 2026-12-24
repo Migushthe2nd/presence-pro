@@ -21,6 +21,8 @@ export interface Door {
   style: DoorStyle;
   swing: 'in' | 'out';
   hinge: 'left' | 'right';
+  /** The door on another floor where the stairs behind this one come out. Both point to each other. */
+  stairs: string | null;
 }
 
 export interface Room {
@@ -229,6 +231,7 @@ export const parsePlan = (value: unknown): Plan => {
               style: oneOf(door.style, `${q}.style`, DOOR_STYLES),
               swing: oneOf(door.swing, `${q}.swing`, ['in', 'out'] as const),
               hinge: oneOf(door.hinge, `${q}.hinge`, ['left', 'right'] as const),
+              stairs: door.stairs == null ? null : id(door.stairs, `${q}.stairs`),
             };
           }),
           hold: delay(room.hold, `${p}.hold`, MAX_HOLD, DEFAULT_HOLD),
@@ -262,6 +265,12 @@ export const parsePlan = (value: unknown): Plan => {
       }),
     };
   });
+  // When one end of the stairs is gone, so are the stairs.
+  const doors = new Map(floors.flatMap((f) => f.rooms.flatMap((r) => r.doors.map((d) => [d.id, { floor: f, door: d }] as const))));
+  for (const { floor, door } of doors.values()) {
+    const other = door.stairs === null ? undefined : doors.get(door.stairs);
+    if (!other || other.floor === floor || other.door.stairs !== door.id) door.stairs = null;
+  }
   return {
     version: 2,
     delays: {

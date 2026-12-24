@@ -8,6 +8,7 @@ Your sensors only have to report positions. Presence Pro follows people over the
 - **Sensors work together.** Two sensors that see the same person count as one person.
 - **Fewer ghosts.** Radars see through walls and show someone behind them in the wrong room. When another sensor sees the real person, the ghost is ignored.
 - **As many zones as you like**, of any shape. They live in Home Assistant and not on the sensors.
+- **Stairs join floors.** Who goes upstairs is no longer counted downstairs.
 
 The sensors stay devices of ESPHome, with their own settings, LED and firmware. Nothing on them has to change.
 
@@ -29,7 +30,7 @@ There every room had its own map, so the rooms are put side by side. Drag them t
 
 Open **Presence Pro** in the sidebar.
 
-1. **Layout:** draw your rooms, doors and furniture. Doors matter: people can only change rooms quickly near one.
+1. **Layout:** draw your rooms, doors and furniture. Doors matter: people can only change rooms quickly near one. For stairs, draw a door or an opening where they start on both floors, click one of them and choose the other one at **Stairs to**. Hold Shift to select several pieces of furniture, or several zones in the Zones tab: click them or drag a box around them. Then drag one to move them all.
 2. **Sensors:** put every sensor where it hangs. Then choose **Calibrate all positions**, or **Calibrate position** for a single sensor: take your phone with you, go to the places it names, such as a doorway, a corner or the sofa, and stand still there for a few seconds. Three or four places per sensor are enough to find out how each one really hangs. Check the sizes of the rooms first: a sensor only notices when a room is drawn far too large or too small. Radar sees one point of your whole body, so a sensor is only moved when it is clearly drawn wrong.
 3. **Zones:** draw a zone for a place inside a room, like a bed or a desk. An exclusion is an area where nobody is detected, for all sensors or for some.
 4. **Apply:** your drawing is saved as you go, but Home Assistant only uses it after you press Apply. It lists what will change, and warns when an automation still uses something you removed.

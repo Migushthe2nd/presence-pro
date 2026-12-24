@@ -5,8 +5,8 @@ import { removeCorner, removeSelected } from '../canvas/Canvas';
 import { furnitureLabel } from '../furniture/catalog';
 import { MATERIALS } from '../materials';
 import * as ops from '../ops';
-import { editFloor } from '../planStore';
-import { select, uiStore, type Selection } from '../ui';
+import { editFloor, editPlan, planStore } from '../planStore';
+import { select, selectedIds, uiStore, type Selection } from '../ui';
 import { AreaFields, Entities } from './AreaFields';
 import { Back, NumberField, Section, SelectField, TextField } from './controls';
 
@@ -72,6 +72,26 @@ const RoomPanel = ({ floor, room }: { floor: Floor; room: Room }) => {
   );
 };
 
+/** Joins this door with one on another floor. */
+const StairsField = ({ floor, door }: { floor: Floor; door: Door }) => {
+  const floors = planStore.use((s) => s.plan?.floors) ?? [];
+  const options = floors
+    .filter((f) => f.id !== floor.id)
+    .flatMap((f) => f.rooms.flatMap((r) => r.doors.map((d, i) => ({ value: d.id, label: `${f.name}: ${r.name}, ${d.style === 'opening' ? 'opening' : 'door'}${r.doors.length > 1 ? ` ${i + 1}` : ''}` }))));
+  if (options.length === 0) return null;
+  return (
+    <>
+      <SelectField
+        label="Stairs to"
+        value={options.some((o) => o.value === door.stairs) ? door.stairs! : ''}
+        options={[{ value: '', label: 'No stairs' }, ...options]}
+        onChange={(other) => editPlan((p) => ops.linkStairs(p, door.id, other || null))}
+      />
+      {door.stairs && <p className="hint">Someone who leaves here and turns up at the other end leaves this floor right away.</p>}
+    </>
+  );
+};
+
 const DoorPanel = ({ floor, door, room }: { floor: Floor; door: Door; room: Room }) => {
   const edit = (change: Partial<Door>) => editFloor(floor.id, (f) => ops.updateDoor(f, door.id, change));
   const { length } = ops.wallOf(room, door.segment);
@@ -105,10 +125,30 @@ const DoorPanel = ({ floor, door, room }: { floor: Floor; door: Door; room: Room
           </button>
         )}
       </div>
+      <StairsField floor={floor} door={door} />
       <Remove floor={floor} selection={{ kind: 'door', id: door.id }} label="Remove door" />
     </>
   );
 };
+
+export const MORE_HINT = 'Hold Shift and click to select more than one, or drag a box around them.';
+
+/** Shown while more than one is selected. */
+export const GroupPanel = ({ floor, selection, count }: { floor: Floor; selection: Selection; count: number }) => (
+  <>
+    <Back />
+    <h2>{count} selected</h2>
+    <p className="hint">Drag one to move them all, or use the arrow keys. Hold Shift and click to add one or take it away.</p>
+    {selection.kind === 'furniture' && (
+      <div className="row">
+        <button type="button" onClick={() => duplicateFurniture(floor, selectedIds('furniture'))}>
+          Duplicate
+        </button>
+      </div>
+    )}
+    <Remove floor={floor} selection={selection} label={`Remove all ${count}`} />
+  </>
+);
 
 const FurniturePanel = ({ floor, item }: { floor: Floor; item: Furniture }) => {
   const edit = (change: Partial<Furniture>) => editFloor(floor.id, (f) => ops.updateFurniture(f, item.id, change));
@@ -125,10 +165,11 @@ const FurniturePanel = ({ floor, item }: { floor: Floor; item: Furniture }) => {
         <button type="button" onClick={() => edit({ mirrored: !item.mirrored })}>
           Mirror
         </button>
-        <button type="button" onClick={() => duplicateFurniture(floor, item.id)}>
+        <button type="button" onClick={() => duplicateFurniture(floor, [item.id])}>
           Duplicate
         </button>
       </div>
+      <p className="hint">{MORE_HINT}</p>
       <Remove floor={floor} selection={{ kind: 'furniture', id: item.id }} label="Remove" />
     </>
   );
@@ -153,6 +194,10 @@ const Overview = ({ floor }: { floor: Floor }) => (
 
 export const LayoutPanel = ({ floor }: { floor: Floor }) => {
   const selection = uiStore.use((s) => s.selection);
+  const also = uiStore.use((s) => s.also);
+  // Undo can take some of them away.
+  const count = floor.furniture.filter((i) => i.id === selection?.id || also.includes(i.id)).length;
+  if (selection && also.length > 0 && count > 1) return <GroupPanel floor={floor} selection={selection} count={count} />;
   const room = selection?.kind === 'room' && floor.rooms.find((r) => r.id === selection.id);
   if (room) return <RoomPanel floor={floor} room={room} />;
   const doorRoom = selection?.kind === 'door' && floor.rooms.find((r) => r.doors.some((d) => d.id === selection.id));

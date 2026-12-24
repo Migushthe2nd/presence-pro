@@ -6,7 +6,7 @@ import { FURNITURE_CATALOG } from '../furniture/catalog';
 import * as ops from '../ops';
 import { dragFloor, editFloor, endDrag, redo, startDrag, undo } from '../planStore';
 import { doorPoints, snap, snapLines, type SnapLines } from '../snap';
-import { canEdit, currentFloor, deselect, notify, select, stopTool, uiStore, useFloor, type Selection, type Tool } from '../ui';
+import { canEdit, currentFloor, deselect, manyKind, notify, select, selectedIds, selectMany, stopTool, toggleSelected, uiStore, useFloor, type Selection, type Tool } from '../ui';
 import { calibrationStore, placesFor, reachOf, removeLastSpot, workingSensors } from '../calibrate';
 import { CalibrationMarks, FurnitureLayer, Label, path, People, RoomFills, Sensors, Walls, Zones } from './layers';
 
@@ -57,7 +57,7 @@ const furnitureSize = (typeId: string): { width: number; depth: number } => {
 
 export const Canvas = () => {
   const floor = useFloor();
-  const { mode, selection, corner, tool, draft, coverage, furniture, fit } = uiStore.use((s) => s);
+  const { mode, selection, also, corner, tool, draft, coverage, furniture, fit } = uiStore.use((s) => s);
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 0.08 });
@@ -237,18 +237,19 @@ export const Canvas = () => {
 
   const editItem = (start: PointerEvent, f: Floor, kind: string, id: string, part: string | undefined): Gesture | null => {
     const click = () => select(kind as Selection['kind'], id);
-    const isSelected = selection?.id === id && selection.kind === kind;
+    const isSelected = selectedIds(kind as Selection['kind']).includes(id);
+    // Dragging one of several moves them all.
+    const together = isSelected ? selectedIds(kind as Selection['kind']) : [id];
 
     if (kind === 'room' || kind === 'zone') {
       // Large areas only move once selected. Otherwise dragging across the plan would move them by accident.
       if (!isSelected) return pan(start, click);
-      const lines = snapLines(f, new Set([id]), kind === 'zone');
+      const lines = snapLines(f, new Set(together), kind === 'zone');
       if (kind === 'zone') {
         const base = f.zones.find((z) => z.id === id)!.points;
         return edit(start, f.id, (now, delta, _w, e) => {
-          const moved = base.map((p) => add(p, delta));
-          const extra = snapped(moved, lines, e);
-          return ops.updateZone(now, id, { points: moved.map((p) => add(p, extra)) });
+          const extra = snapped(base.map((p) => add(p, delta)), lines, e);
+          return ops.moveItems(now, 'zone', together, add(delta, extra));
         });
       }
       const room = f.rooms.find((r) => r.id === id)!;
@@ -321,12 +322,33 @@ export const Canvas = () => {
           const quarter = Math.abs(base.rotation % 180) === 90;
           const [w, d] = quarter ? [base.depth, base.width] : [base.width, base.depth];
           const edges = [{ x: p.x - w / 2, y: p.y - d / 2 }, { x: p.x + w / 2, y: p.y + d / 2 }];
-          return ops.updateFurniture(now, id, add(p, snapped(edges, snapLines(f, new Set(), false), e)));
+          return ops.moveItems(now, 'furniture', together, add(delta, snapped(edges, snapLines(f, new Set(), false), e)));
         },
         click,
       );
     }
     return null;
+  };
+
+  /** With Shift, a click adds one or takes it away, and a drag adds everything in a box. */
+  const selectMore = (start: PointerEvent, f: Floor, kind: ops.Many, id: string | null): Gesture => {
+    const a = worldOf(screenOf(start));
+    let b = a;
+    return dragging(
+      start,
+      (world) => {
+        b = world;
+        setBox({ a, b });
+      },
+      {
+        done: () => {
+          setBox(null);
+          selectMany(kind, [...new Set([...selectedIds(kind), ...ops.itemsIn(f, kind, a, b)])]);
+        },
+        cancel: () => setBox(null),
+        click: () => id && toggleSelected(kind, id),
+      },
+    );
   };
 
   const applyTool = (start: PointerEvent, f: Floor, active: Tool): Gesture => {
@@ -434,7 +456,10 @@ export const Canvas = () => {
     const hit = (e.target as Element).closest('[data-hit]');
     const kind = hit?.getAttribute('data-hit');
     const id = hit?.getAttribute('data-id');
-    if (kind === 'outline' && sel) {
+    const many = manyKind();
+    if (e.shiftKey && many && !hit?.getAttribute('data-part') && (many === 'zone' || uiStore.get().furniture)) {
+      gesture.current = selectMore(e, f, many, kind === many && id ? id : null);
+    } else if (kind === 'outline' && sel) {
       gesture.current = editOutline(e, f, sel, hit!.getAttribute('data-part')!, Number(hit!.getAttribute('data-i')));
     } else if (kind && id) {
       gesture.current = canEdit(kind)
@@ -507,7 +532,12 @@ export const Canvas = () => {
         redo();
       } else if (command && key === 'd') {
         e.preventDefault();
-        if (f && ui.mode === 'layout' && ui.selection?.kind === 'furniture') duplicateFurniture(f, ui.selection.id);
+        if (f && ui.mode === 'layout') duplicateFurniture(f, selectedIds('furniture'));
+      } else if (command && key === 'a') {
+        const kind = manyKind();
+        if (!f || !kind || ui.tool.kind !== 'select') return;
+        e.preventDefault();
+        selectMany(kind, (kind === 'zone' ? f.zones : f.furniture).map((i) => i.id));
       } else if (command) {
         return;
       } else if (key === 'escape') {
@@ -540,10 +570,12 @@ export const Canvas = () => {
 
   if (!floor) return <svg ref={svg} className="canvas" />;
 
+  // Several at once can only be moved, copied or removed.
+  const single = also.length === 0;
   const shape =
     selection?.kind === 'room' && mode === 'layout'
       ? floor.rooms.find((r) => r.id === selection.id)
-      : selection?.kind === 'zone' && mode === 'zones'
+      : selection?.kind === 'zone' && mode === 'zones' && single
         ? floor.zones.find((z) => z.id === selection.id)
         : undefined;
   const chosen = (kind: Selection['kind']) => (selection?.kind === kind ? selection.id : null);
@@ -580,8 +612,8 @@ export const Canvas = () => {
         )}
         <RoomFills floor={floor} px={px} selected={chosen('room')} active={idle && mode === 'layout'} live={mode === 'live'} />
         <Sensors part="coverage" floor={floor} px={px} selected={sensorShown} active={false} coverage={coverage} />
-        {furniture && <FurnitureLayer floor={floor} px={px} selected={chosen('furniture')} active={idle && mode === 'layout'} />}
-        {!background && <Zones floor={floor} px={px} selected={chosen('zone')} active={idle} labels />}
+        {furniture && <FurnitureLayer floor={floor} px={px} selected={chosen('furniture')} also={also} active={idle && mode === 'layout'} />}
+        {!background && <Zones floor={floor} px={px} selected={chosen('zone')} also={also} active={idle} labels />}
         <Walls floor={floor} px={px} selected={chosen('door')} active={idle && mode === 'layout'} />
         {background && (
           <g opacity={0.45}>
@@ -590,7 +622,7 @@ export const Canvas = () => {
         )}
         {shape && <OutlineHandles points={shape.points} px={px} walls={selection!.kind === 'room'} chosen={corner} />}
         <Sensors part="icons" floor={floor} px={px} selected={sensorShown} active={idle && mode === 'sensors'} coverage={coverage} />
-        {idle && mode === 'layout' && selection?.kind === 'furniture' && <FurnitureHandles floor={floor} id={selection.id} px={px} />}
+        {idle && mode === 'layout' && single && selection?.kind === 'furniture' && <FurnitureHandles floor={floor} id={selection.id} px={px} />}
         {idle && mode === 'sensors' && selection?.kind === 'sensor' && <SensorHandle floor={floor} id={selection.id} px={px} />}
         <People floor={floor} px={px} />
         {tool.kind === 'calibrate' && <CalibrationMarks floor={floor} px={px} sensorId={tool.sensorId} />}
@@ -631,6 +663,7 @@ export const removeSelected = (floor: Floor, { kind, id }: Selection): void => {
   const { corner } = uiStore.get();
   if (!canEdit(kind)) return;
   if (corner !== null) return removeCorner(floor);
+  const ids = selectedIds(kind).includes(id) ? selectedIds(kind) : [id];
   editFloor(floor.id, (f) => {
     switch (kind) {
       case 'room':
@@ -638,11 +671,11 @@ export const removeSelected = (floor: Floor, { kind, id }: Selection): void => {
       case 'door':
         return { ...f, rooms: f.rooms.map((r) => ({ ...r, doors: r.doors.filter((d) => d.id !== id) })) };
       case 'furniture':
-        return { ...f, furniture: f.furniture.filter((x) => x.id !== id) };
+        return { ...f, furniture: f.furniture.filter((x) => !ids.includes(x.id)) };
       case 'sensor':
         return { ...f, sensors: f.sensors.filter((s) => s.id !== id) };
       case 'zone':
-        return { ...f, zones: f.zones.filter((z) => z.id !== id) };
+        return { ...f, zones: f.zones.filter((z) => !ids.includes(z.id)) };
     }
   });
   deselect();
@@ -650,10 +683,8 @@ export const removeSelected = (floor: Floor, { kind, id }: Selection): void => {
 
 const nudge = (floor: Floor, { kind, id }: Selection, delta: Pt): boolean => {
   if (!canEdit(kind)) return false;
-  if (kind === 'zone') {
-    editFloor(floor.id, (f) => ops.updateZone(f, id, { points: f.zones.find((z) => z.id === id)!.points.map((p) => add(p, delta)) }));
-  } else if (kind === 'furniture') {
-    editFloor(floor.id, (f) => ops.updateFurniture(f, id, add(f.furniture.find((x) => x.id === id)!, delta)));
+  if (kind === 'zone' || kind === 'furniture') {
+    editFloor(floor.id, (f) => ops.moveItems(f, kind, selectedIds(kind), delta));
   } else if (kind === 'sensor') {
     editFloor(floor.id, (f) => {
       const s = f.sensors.find((x) => x.id === id)!;
@@ -749,7 +780,7 @@ const Draft = ({ tool, draft, hover, box, floor, px }: { tool: Tool; draft: Pt[]
     return (
       <g className="draft quiet">
         <path d={path(points)} strokeWidth={2 * px} />
-        <WallLengths points={points} px={px} closed />
+        {tool.kind === 'draw' && <WallLengths points={points} px={px} closed />}
       </g>
     );
   }

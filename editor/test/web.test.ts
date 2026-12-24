@@ -11,11 +11,11 @@ import * as ops from '../web/src/ops';
 import { applyPlan, editFloor, keepMine, loadPlan, loadTheirs, planStore, saveNow, undo } from '../web/src/planStore';
 import { settingChanges, showValue, valueOf } from '../web/src/settings';
 import { snap } from '../web/src/snap';
-import { canEdit, openItem, setMode, uiStore } from '../web/src/ui';
+import { canEdit, openItem, select, selectedIds, selectMany, setMode, toggleSelected, uiStore } from '../web/src/ui';
 
 const room = (over: Partial<Room> = {}): Room => ({
   id: 'r1', name: 'Room', material: 'none', points: ops.rectangle({ x: 0, y: 0 }, { x: 4000, y: 3000 }),
-  doors: [{ id: 'd1', segment: 2, position: 0.25, width: 800, style: 'single', swing: 'in', hinge: 'left' }],
+  doors: [{ id: 'd1', segment: 2, position: 0.25, width: 800, style: 'single', swing: 'in', hinge: 'left', stairs: null }],
   areaId: null, offDelay: null, hold: null, ...over,
 });
 const floor = (over: Partial<Floor> = {}): Floor => ({
@@ -566,5 +566,65 @@ describe('calibration', () => {
     expect(drawn(1)).toBeNull();
     expect(drawn(0.7)).toContain('larger from top to bottom');
     expect(drawn(1.4)).toContain('smaller from top to bottom');
+  });
+});
+
+test('stairs join two doors on different floors', () => {
+  const door = (id: string) => ({ ...room().doors[0], id });
+  const on = (id: string, doors: string[]) => floor({ id, rooms: [room({ id: `room-${id}`, doors: doors.map(door) })], zones: [], sensors: [], furniture: [] });
+  const plan = { version: 2, delays: { offDelay: 15, hold: 120 }, settings: {}, floors: [on('f0', ['a', 'b']), on('f1', ['c']), on('f2', ['d'])] } as Plan;
+  const stairs = (p: Plan) => Object.fromEntries(p.floors.flatMap((f) => f.rooms.flatMap((r) => r.doors.map((d) => [d.id, d.stairs]))));
+
+  const linked = ops.linkStairs(plan, 'a', 'c');
+  expect(stairs(linked)).toEqual({ a: 'c', b: null, c: 'a', d: null });
+  // A door has one staircase, so the old one goes on both sides.
+  expect(stairs(ops.linkStairs(linked, 'd', 'c'))).toEqual({ a: null, b: null, c: 'd', d: 'c' });
+  expect(stairs(ops.linkStairs(linked, 'c', null))).toEqual({ a: null, b: null, c: null, d: null });
+
+  expect(stairs(parsePlan(linked))).toEqual(stairs(linked));
+  expect(changesBetween(plan, linked).map((c) => c.how)).toEqual([['doors'], ['doors']]);
+  // Without the other end there are no stairs, and never to the same floor.
+  expect(stairs(parsePlan({ ...linked, floors: [linked.floors[0], linked.floors[2]] })).a).toBeNull();
+  expect(stairs(parsePlan(ops.linkStairs(plan, 'a', 'b')))).toEqual({ a: null, b: null, c: null, d: null });
+});
+
+describe('several at once', () => {
+  const chair = (id: string, x: number, y: number) => ({ id, typeId: 'chair-dining', x, y, width: 450, depth: 500, rotation: 0, mirrored: false });
+  const zone = (id: string, x: number) => ({ id, name: id, type: 'regular' as const, points: ops.rectangle({ x, y: 0 }, { x: x + 1000, y: 1000 }), areaId: null, offDelay: null, sensorIds: null });
+  const full = floor({ furniture: [chair('table', 1000, 1000), chair('c1', 500, 1000), chair('c2', 1500, 1000), chair('far', 3500, 2500)], zones: [zone('z1', 0), zone('z2', 2000)] });
+
+  test('they move together and nothing else does', () => {
+    const at = (f: Floor) => f.furniture.map((i) => [i.id, i.x, i.y]);
+    expect(at(ops.moveItems(full, 'furniture', ['table', 'c1', 'gone'], { x: 100, y: -50 }))).toEqual([['table', 1100, 950], ['c1', 600, 950], ['c2', 1500, 1000], ['far', 3500, 2500]]);
+    const zones = ops.moveItems(full, 'zone', ['z2'], { x: 10, y: 20 }).zones;
+    expect(zones[0]).toEqual(full.zones[0]);
+    expect(zones[1].points[0]).toEqual({ x: 2010, y: 20 });
+  });
+
+  test('a box takes what has its middle inside, whichever way it is drawn', () => {
+    expect(ops.itemsIn(full, 'furniture', { x: 1600, y: 1200 }, { x: 400, y: 800 })).toEqual(['table', 'c1', 'c2']);
+    expect(ops.itemsIn(full, 'zone', { x: 0, y: 0 }, { x: 2400, y: 1000 })).toEqual(['z1']);
+  });
+
+  test('selecting', () => {
+    setMode('layout');
+    toggleSelected('furniture', 'table');
+    toggleSelected('furniture', 'c1');
+    expect(selectedIds('furniture')).toEqual(['table', 'c1']);
+    expect(selectedIds('zone')).toEqual([]);
+    // Taking the first one away leaves the others.
+    toggleSelected('furniture', 'table');
+    expect(selectedIds('furniture')).toEqual(['c1']);
+    toggleSelected('furniture', 'c1');
+    expect(uiStore.get().selection).toBeNull();
+    // Another kind starts over, and so does a normal click or another tab.
+    select('room', 'r1');
+    toggleSelected('furniture', 'c1');
+    expect(selectedIds('furniture')).toEqual(['c1']);
+    for (const reset of [() => select('furniture', 'c2'), () => setMode('zones')]) {
+      selectMany('furniture', ['table', 'c1', 'c2']);
+      reset();
+      expect(uiStore.get().also).toEqual([]);
+    }
   });
 });

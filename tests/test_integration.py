@@ -505,7 +505,7 @@ async def test_import_from_the_zone_configurator(
     assert (room["areaId"], room["offDelay"], room["material"]) == (bedroom.id, 60, "tile")
     [door] = room["doors"]
     assert {**door, "id": ""} == {
-        "id": "", "segment": 1, "position": 1, "width": 900, "style": "sliding", "swing": "out", "hinge": "right",
+        "id": "", "segment": 1, "position": 1, "width": 900, "style": "sliding", "swing": "out", "hinge": "right", "stairs": None,
     }  # fmt: skip
     assert [(f["typeId"], f["rotation"]) for f in first["furniture"]] == [("bed-double", -90)]
     assert first["sensors"] == [{"id": sensor, "x": -1900, "y": 100, "rotation": -45, "settings": {}}]
